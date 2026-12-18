@@ -1,0 +1,952 @@
+<!DOCTYPE html><html lang="en" dir="ltr"><head><link rel="preload" href="_miniapp/i18n/manifest.json" as="fetch" type="application/json" crossorigin="anonymous">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quantum Reality Toolkit</title>
+  <link rel="stylesheet" href="styles.css">
+  
+<script>
+(function() {
+  'use strict';
+
+  // Prevent double-initialization
+  if (window.__miniappPreviewInstrumented) return;
+  window.__miniappPreviewInstrumented = true;
+
+  var MAX_MESSAGE_LENGTH = 2000;
+  var MAX_MESSAGES_PER_ENTRY = 10;
+  var MAX_BUFFER_ENTRIES = 500;
+
+  function generateSessionId() {
+    try {
+      if (window.crypto && window.crypto.getRandomValues) {
+        var bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        var hex = '';
+        for (var i = 0; i < bytes.length; i++) {
+          var h = bytes[i].toString(16);
+          if (h.length === 1) h = '0' + h;
+          hex += h;
+        }
+        return hex;
+      }
+    } catch (e) {}
+    return String(Date.now()) + '-' + Math.random().toString(16).slice(2);
+  }
+
+  var sessionId = generateSessionId();
+  var seq = 0;
+  var buffer = [];
+  // Set when signalReady() fires; null until then. Ships in the backlog
+  // snapshot so the builder can tell a booted app from a dead shell.
+  var readyAt = null;
+
+  // Boot snapshot computed at backlog-request time: visible text volume and
+  // interactive element count are the hardened boot criteria (an app with a
+  // silent console but ~0 text and 0 interactive elements is a broken shell).
+  function computeSnapshot() {
+    try {
+      return {
+        bodyTextChars: (document.body ? document.body.innerText.trim().length : 0),
+        interactiveCount: document.querySelectorAll('button, a[href], input, select, textarea, [role="button"]').length,
+        readyAt: readyAt
+      };
+    } catch (e) {
+      return { bodyTextChars: 0, interactiveCount: 0, readyAt: readyAt };
+    }
+  }
+
+  function clampBuffer() {
+    if (buffer.length > MAX_BUFFER_ENTRIES) {
+      buffer.splice(0, buffer.length - MAX_BUFFER_ENTRIES);
+    }
+  }
+
+  // Helper to safely stringify and truncate messages
+  function safeStringify(val) {
+    if (val === null) return 'null';
+    if (val === undefined) return 'undefined';
+    if (typeof val === 'string') {
+      return val.length > MAX_MESSAGE_LENGTH
+        ? val.slice(0, MAX_MESSAGE_LENGTH) + '...'
+        : val;
+    }
+    if (typeof val === 'number' || typeof val === 'boolean') {
+      return String(val);
+    }
+    if (val instanceof Error) {
+      return val.stack || val.message || String(val);
+    }
+    try {
+      var str = JSON.stringify(val, null, 2);
+      return str.length > MAX_MESSAGE_LENGTH
+        ? str.slice(0, MAX_MESSAGE_LENGTH) + '...'
+        : str;
+    } catch (e) {
+      try {
+        return String(val);
+      } catch (e2) {
+        return '[Unserializable]';
+      }
+    }
+  }
+
+  function postToParent(payload, targetOrigin) {
+    if (!window.parent || window.parent === window) return;
+    try {
+      window.parent.postMessage(payload, targetOrigin || '*');
+    } catch (e) {
+      // Silently ignore postMessage errors
+    }
+  }
+
+  function record(level, messages, meta) {
+    seq += 1;
+    var entry = {
+      type: 'miniapp-console',
+      sessionId: sessionId,
+      seq: seq,
+      level: level,
+      messages: messages,
+      ts: Date.now()
+    };
+    if (meta && typeof meta === 'object') {
+      entry.meta = meta;
+    }
+    buffer.push(entry);
+    clampBuffer();
+    postToParent(entry, '*');
+  }
+
+  function recordArgs(level, args, meta) {
+    var messages = [];
+    var len = Math.min(args.length, MAX_MESSAGES_PER_ENTRY);
+    for (var i = 0; i < len; i++) {
+      messages.push(safeStringify(args[i]));
+    }
+    if (args.length > MAX_MESSAGES_PER_ENTRY) {
+      messages.push('... and ' + (args.length - MAX_MESSAGES_PER_ENTRY) + ' more');
+    }
+    record(level, messages, meta);
+  }
+
+  // Save original console methods
+  var origLog = console.log;
+  var origWarn = console.warn;
+  var origError = console.error;
+
+  // Override console methods
+  console.log = function() {
+    recordArgs('log', arguments);
+    return origLog.apply(console, arguments);
+  };
+
+  console.warn = function() {
+    recordArgs('warn', arguments);
+    return origWarn.apply(console, arguments);
+  };
+
+  console.error = function() {
+    recordArgs('error', arguments);
+    return origError.apply(console, arguments);
+  };
+
+  function formatResourceTarget(target) {
+    try {
+      if (!target) return null;
+      var tag = (target.tagName || '').toString().toLowerCase();
+      var url = '';
+      if (tag === 'script') url = target.src || '';
+      else if (tag === 'link') url = target.href || '';
+      else if (tag === 'img') url = target.src || '';
+      else if (tag === 'audio' || tag === 'video') url = target.src || '';
+      else url = target.src || target.href || '';
+      return { tag: tag || 'unknown', url: url || '' };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function onCaptureError(event) {
+    try {
+      // Resource load errors: event.target is the element that failed to load.
+      if (event && event.target && event.target !== window) {
+        var info = formatResourceTarget(event.target);
+        if (info) {
+          record(
+            'error',
+            ['Resource failed to load: ' + info.tag + ' ' + info.url],
+            { kind: 'resource-error', tag: info.tag, url: info.url }
+          );
+          return;
+        }
+      }
+
+      // Some browsers also deliver ErrorEvent objects here.
+      if (event && typeof event.message === 'string') {
+        var message = event.message || 'Unknown error';
+        var source = event.filename || '';
+        var line = event.lineno || 0;
+        var col = event.colno || 0;
+        var stack = event.error && event.error.stack ? event.error.stack : '';
+
+        var errorMsg = message;
+        if (source) {
+          errorMsg += ' at ' + source;
+          if (line) {
+            errorMsg += ':' + line;
+            if (col) errorMsg += ':' + col;
+          }
+        }
+        if (stack && errorMsg.indexOf(stack) === -1) {
+          errorMsg += '\n' + stack;
+        }
+
+        record('error', [errorMsg], {
+          kind: 'js-error-event',
+          filename: source,
+          lineno: line,
+          colno: col
+        });
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  // Capture resource load errors (and some JS errors) in capture phase.
+  window.addEventListener('error', onCaptureError, true);
+
+  // Capture unhandled promise rejections
+  window.addEventListener('unhandledrejection', function(event) {
+    var reason = event.reason;
+    var message = 'Unhandled Promise Rejection: ';
+
+    if (reason instanceof Error) {
+      message += reason.stack || reason.message || String(reason);
+    } else {
+      message += safeStringify(reason);
+    }
+
+    record('error', [message], { kind: 'unhandledrejection' });
+  });
+
+  // Capture CSP violations when supported (JS-only)
+  try {
+    document.addEventListener('securitypolicyviolation', function(event) {
+      try {
+        var violated = event.violatedDirective || event.effectiveDirective || '';
+        var blocked = event.blockedURI || '';
+        var srcFile = event.sourceFile || '';
+        var line = event.lineNumber || 0;
+        var col = event.columnNumber || 0;
+        var sample = event.sample || '';
+        var msg = 'CSP Violation: ' + violated;
+        if (blocked) msg += ' blocked=' + blocked;
+        if (srcFile) {
+          msg += ' at ' + srcFile;
+          if (line) {
+            msg += ':' + line;
+            if (col) msg += ':' + col;
+          }
+        }
+        if (sample) msg += ' sample=' + sample;
+
+        record('error', [msg], {
+          kind: 'csp-violation',
+          violatedDirective: violated,
+          blockedURI: blocked,
+          sourceFile: srcFile,
+          lineNumber: line,
+          columnNumber: col,
+          disposition: event.disposition || ''
+        });
+      } catch (e) {}
+    });
+  } catch (e) {}
+
+  // Worker / SharedWorker error capture (best-effort)
+  function attachWorkerListeners(workerLike, scriptUrl, workerKind) {
+    if (!workerLike || !workerLike.addEventListener) return;
+    try {
+      workerLike.addEventListener('error', function(ev) {
+        try {
+          var msg = ev && ev.message ? String(ev.message) : 'Worker error';
+          var file = ev && ev.filename ? String(ev.filename) : '';
+          var line = ev && ev.lineno ? Number(ev.lineno) : 0;
+          var col = ev && ev.colno ? Number(ev.colno) : 0;
+          var stack = ev && ev.error && ev.error.stack ? String(ev.error.stack) : '';
+
+          var combined = msg;
+          if (file) {
+            combined += ' at ' + file;
+            if (line) {
+              combined += ':' + line;
+              if (col) combined += ':' + col;
+            }
+          }
+          if (stack && combined.indexOf(stack) === -1) {
+            combined += '\n' + stack;
+          }
+
+          record('error', [combined], {
+            kind: 'worker-error',
+            workerKind: workerKind,
+            scriptUrl: scriptUrl || ''
+          });
+        } catch (e) {}
+      });
+
+      workerLike.addEventListener('messageerror', function() {
+        record('error', ['Worker messageerror'], {
+          kind: 'worker-messageerror',
+          workerKind: workerKind,
+          scriptUrl: scriptUrl || ''
+        });
+      });
+    } catch (e) {}
+  }
+
+  var patchedWorkers = { worker: false, sharedworker: false };
+
+  function patchWorkerConstructor(name) {
+    try {
+      if (name === 'Worker' && patchedWorkers.worker) return;
+      if (name === 'SharedWorker' && patchedWorkers.sharedworker) return;
+
+      var Original = window[name];
+      if (typeof Original !== 'function') return;
+
+      function Patched(scriptURL, options) {
+        var instance = new Original(scriptURL, options);
+        try {
+          if (name === 'SharedWorker') {
+            attachWorkerListeners(instance, scriptURL, 'sharedworker');
+            if (instance.port) {
+              attachWorkerListeners(instance.port, scriptURL, 'sharedworker-port');
+            }
+          } else {
+            attachWorkerListeners(instance, scriptURL, 'worker');
+          }
+        } catch (e) {}
+        return instance;
+      }
+
+      Patched.prototype = Original.prototype;
+      try {
+        Object.setPrototypeOf(Patched, Original);
+      } catch (e) {}
+
+      window[name] = Patched;
+
+      if (name === 'Worker') patchedWorkers.worker = true;
+      if (name === 'SharedWorker') patchedWorkers.sharedworker = true;
+    } catch (e) {}
+  }
+
+  patchWorkerConstructor('Worker');
+  patchWorkerConstructor('SharedWorker');
+
+  // Handle screenshot requests from parent
+  var html2canvasPromise = null;
+
+  function ensureHtml2Canvas() {
+    if (typeof html2canvas === 'function') {
+      return Promise.resolve(html2canvas);
+    }
+    if (html2canvasPromise) return html2canvasPromise;
+
+    html2canvasPromise = new Promise(function(resolve, reject) {
+      try {
+        var script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';
+        script.async = true;
+        script.onload = function() {
+          if (typeof html2canvas === 'function') {
+            resolve(html2canvas);
+          } else {
+            reject(new Error('html2canvas loaded but not available'));
+          }
+        };
+        script.onerror = function() {
+          reject(new Error('Failed to load html2canvas'));
+        };
+        (document.head || document.documentElement || document.body).appendChild(script);
+      } catch (e) {
+        reject(e);
+      }
+    });
+
+    return html2canvasPromise;
+  }
+
+  window.addEventListener('message', function(event) {
+    // Only respond to parent window
+    if (event.source !== window.parent) return;
+
+    if (event.data && event.data.type === 'miniapp-parent-request-backlog') {
+      try {
+        postToParent({
+          type: 'miniapp-console-backlog',
+          sessionId: sessionId,
+          lastSeq: seq,
+          entries: buffer.slice(0),
+          snapshot: computeSnapshot(),
+          ts: Date.now()
+        }, event.origin || '*');
+      } catch (e) {}
+      return;
+    }
+
+    if (!event.data || event.data.type !== 'request-miniapp-screenshot') return;
+
+    // Check if html2canvas is available
+    // Capture screenshot
+    ensureHtml2Canvas()
+      .then(function() {
+        return html2canvas(document.body, {
+          useCORS: true,
+          allowTaint: true,
+          scale: window.devicePixelRatio || 1,
+          logging: false,
+          backgroundColor: null
+        });
+      })
+      .then(function(canvas) {
+        var dataUrl = canvas.toDataURL('image/png');
+        try {
+          event.source.postMessage({
+            type: 'miniapp-screenshot',
+            imageDataUrl: dataUrl,
+            ts: Date.now()
+          }, event.origin || '*');
+        } catch (e) {
+          try {
+            event.source.postMessage({
+              type: 'miniapp-screenshot-error',
+              error: 'Failed to send screenshot: ' + String(e)
+            }, event.origin || '*');
+          } catch (e2) {}
+        }
+      })
+      .catch(function(err) {
+        try {
+          event.source.postMessage({
+            type: 'miniapp-screenshot-error',
+            error: String(err)
+          }, event.origin || '*');
+        } catch (e) {}
+      });
+  });
+
+  // Signal that the preview is ready
+  function signalReady() {
+    try {
+      readyAt = Math.round(performance.now());
+    } catch (e) {}
+    if (!window.parent || window.parent === window) return;
+    try {
+      window.parent.postMessage({
+        type: 'miniapp-preview-ready',
+        sessionId: sessionId,
+        ts: Date.now()
+      }, '*');
+    } catch (e) {}
+  }
+
+  // Signal ready on DOMContentLoaded or immediately if already loaded
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', signalReady);
+  } else {
+    // DOM already loaded, signal ready after a small delay to ensure scripts have run
+    setTimeout(signalReady, 100);
+  }
+})();
+</script><script src="https://miniapps.ai/sdk/miniapps-ai-v1.js"></script><script src="https://miniapps.ai/sdk/miniapp-i18n-v1.js"></script><script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="header-left">
+      <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation" aria-expanded="true" aria-controls="sidebar" data-i18n-aria-label="nav.toggle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+      </button>
+      <div class="header-logo" role="img" aria-label="onegayunicorn Ω emblem">
+        <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect width="64" height="64" rx="12" fill="#081422"></rect>
+          <circle cx="32" cy="32" r="22" stroke="#38d6c4" stroke-width="1.5"></circle>
+          <ellipse cx="32" cy="32" rx="28" ry="10" stroke="#38d6c4" stroke-width="1.5" transform="rotate(-28 32 32)"></ellipse>
+          <ellipse cx="32" cy="32" rx="28" ry="10" stroke="#f2b84b" stroke-width="1.2" transform="rotate(32 32 32)"></ellipse>
+          <path d="M23 20c-5 0-8 4-8 8 0 6 5 8 5 13h6c0-4-3-6-3-10 0-3 2-5 5-5s5 2 5 5c0 4-3 6-3 10h6c0-5 5-7 5-13 0-4-3-8-8-8-3 0-6 2-7 4-1-2-4-4-7-4h4z" fill="#f2b84b"></path>
+          <circle cx="32" cy="32" r="2.5" fill="#38d6c4"></circle>
+        </svg>
+      </div>
+      <div class="header-title">
+        <h1 data-i18n="app.title">Quantum Reality Toolkit</h1>
+        <p data-i18n="app.subtitleShort">Simulate · Calibrate · Bridge to reality</p>
+        <span class="brand-tag">onegayunicorn · Ω-TJP-Ω1</span>
+      </div>
+    </div>
+    <div class="live-badge"><span class="live-dot"></span><span id="bootStatus">Toolkit ready</span></div>
+  </header>
+
+  <button id="sidebarOverlay" class="sidebar-overlay" type="button" aria-label="Close navigation" data-i18n-aria-label="nav.close" hidden=""></button>
+
+  <nav class="sidebar" id="sidebar" aria-label="Toolkit sections" data-i18n-aria-label="nav.label">
+    <button class="nav-item tab active" data-tab="overview" type="button" aria-current="page" aria-label="Overview" data-i18n-aria-label="nav.overview">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><path d="M9 22V12h6v10"></path></svg>
+      <span data-i18n="nav.overview">Overview</span>
+    </button>
+    <button class="nav-item tab" data-tab="solver" type="button" aria-label="Quantum Solver" data-i18n-aria-label="nav.solver">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72 1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"></path></svg>
+      <span data-i18n="nav.solver">Quantum Solver</span>
+    </button>
+    <button class="nav-item tab" data-tab="dynamics" type="button" aria-label="Time Lab" data-i18n-aria-label="nav.dynamics">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2M4 4l2 2M20 4l-2 2"></path></svg>
+      <span data-i18n="nav.dynamics">Time Lab</span>
+    </button>
+    <button class="nav-item tab" data-tab="simreal" type="button" aria-label="Sim-to-Reality" data-i18n-aria-label="nav.simreal">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+      <span data-i18n="nav.simreal">Sim-to-Reality</span>
+    </button>
+    <button class="nav-item tab" data-tab="mapper" type="button" aria-label="Observable Mapper" data-i18n-aria-label="nav.observable">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
+      <span data-i18n="nav.observable">Observable Mapper</span>
+    </button>
+    <button class="nav-item tab" data-tab="guide" type="button" aria-label="Reality Bridge" data-i18n-aria-label="nav.guide">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"></path><path d="M4 5.5v14M8 7h8M8 11h6"></path></svg>
+      <span data-i18n="nav.guide">Reality Bridge</span>
+    </button>
+    <button class="nav-item tab" data-tab="tunnelling" type="button" aria-label="Tunnelling Explorer" data-i18n-aria-label="nav.tunnelling"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 18h5V6h8v12h5M3 12h18"></path></svg><span data-i18n="nav.tunnelling">Tunnelling Explorer</span></button>
+    <button class="nav-item tab" data-tab="computing" type="button" aria-label="Quantum Computing" data-i18n-aria-label="nav.computing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><ellipse cx="12" cy="12" rx="4" ry="9"></ellipse><path d="M3 12h18"></path></svg><span data-i18n="nav.computing">Quantum Computing</span></button>
+    <button class="nav-item tab" data-tab="transitions" type="button" aria-label="State Transition Lab" data-i18n-aria-label="nav.transitions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="5" cy="6" r="2"></circle><circle cx="19" cy="6" r="2"></circle><circle cx="12" cy="18" r="2"></circle><path d="M7 6h10M6 8l5 8m7-8-5 8"></path></svg><span data-i18n="nav.transitions">State Transition Lab</span></button>
+    <button class="nav-item tab" data-tab="cops" type="button" aria-label="COPS Control Lab" data-i18n-aria-label="nav.cops"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12h4l2-7 4 14 2-7h6"></path><path d="M4 4v16h16"></path></svg><span data-i18n="nav.cops">COPS Control Lab</span></button>
+    <button class="nav-item tab" data-tab="fields" type="button" aria-label="Vector Field Lab" data-i18n-aria-label="nav.fields"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4l6 6m-6 0 6-6M14 14l6 6m-6 0 6-6"></path></svg><span data-i18n="nav.fields">Vector Field Lab</span></button>
+    <button class="nav-item tab" data-tab="sensors" type="button" aria-label="Reality Sensors" data-i18n-aria-label="nav.sensors"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"></rect><path d="M10 18h4"></path></svg><span data-i18n="nav.sensors">Reality Sensors</span></button>
+    <button class="nav-item tab" data-tab="alchemy" type="button" aria-label="Alchemical Equation Lab" data-i18n-aria-label="nav.alchemy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 15h8"></path></svg><span data-i18n="nav.alchemy">Alchemical Equation Lab</span></button>
+    <button class="nav-item tab" data-tab="entanglement" type="button" aria-label="Entanglement &amp; Evidence Lab" data-i18n-aria-label="nav.entanglement"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="12" r="3"></circle><path d="M9 12h6M12 3v3m0 12v3"></path></svg><span data-i18n="nav.entanglement">Entanglement &amp; Evidence Lab</span></button>
+    <button class="nav-item tab" data-tab="opposite" type="button" aria-label="Opposite Reality Lab" data-i18n-aria-label="nav.opposite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v18M3 12h18"></path><circle cx="12" cy="12" r="9"></circle><path d="M5 5l14 14M19 5L5 19"></path></svg><span data-i18n="nav.opposite">Opposite Reality Lab</span></button>
+    <button class="nav-item tab" data-tab="code" type="button" aria-label="Python Code" data-i18n-aria-label="nav.code">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6"></path></svg>
+      <span data-i18n="nav.code">Python Code</span>
+    </button>
+    <button class="nav-item tab" data-tab="tests" type="button" aria-label="Tests" data-i18n-aria-label="nav.tests">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+      <span data-i18n="nav.tests">Tests</span>
+    </button>
+    <a class="nav-item publish-nav" href="publish.html" data-i18n-aria-label="nav.publish" aria-label="Download &amp; publish">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 21h14"></path></svg>
+      <span data-i18n="nav.publish">Download &amp; publish</span>
+    </a>
+    <div class="sidebar-footer">
+      <div class="version"><span class="version-dot"></span><span data-i18n="nav.version">Toolkit v1.3.0</span></div>
+      <div class="org">onegayunicorn · Ω-TJP-Ω1</div>
+    </div>
+  </nav>
+
+  <main class="main">
+    <section id="panel-overview" class="panel active" aria-labelledby="overviewHeading">
+      <div class="page-head">
+        <div><h2 id="overviewHeading" data-i18n="overview.heading">Simulation overview</h2><p data-i18n="overview.desc">Live results from the current solver, calibration, and noise settings.</p></div>
+      </div>
+      <div class="stats-grid">
+        <article class="stat-card">
+          <div class="stat-info"><div class="stat-label" data-i18n="overview.groundEnergy">Ground-state energy</div><div class="stat-value"><span id="statEnergy">—</span> <span class="unit" data-i18n="app.naturalShort">natural units</span></div><div class="stat-sub" id="statEnergySub">Live solver result</div></div>
+          <canvas class="stat-sparkline" id="sparkEnergy" aria-hidden="true"></canvas>
+        </article>
+        <article class="stat-card">
+          <div class="stat-info"><div class="stat-label" data-i18n="overview.calibrationScale">Calibration scale</div><div class="stat-value" id="statCalibration">—</div><div class="stat-sub" id="statCalibrationSub">—</div></div>
+          <canvas class="stat-sparkline" id="sparkCalibration" aria-hidden="true"></canvas>
+        </article>
+        <article class="stat-card">
+          <div class="stat-info"><div class="stat-label" data-i18n="overview.noiseStrength">Noise strength</div><div class="stat-value" id="statNoise">—</div><div class="stat-sub" id="statNoiseSub">—</div></div>
+          <canvas class="stat-sparkline" id="sparkNoise" aria-hidden="true"></canvas>
+        </article>
+        <article class="stat-card">
+          <div class="stat-info"><div class="stat-label" data-i18n="overview.testsPassed">Tests passed</div><div class="stat-value" id="statTests">—</div><div class="stat-sub" id="statTestsSub">Not run yet</div></div>
+          <canvas class="stat-sparkline" id="sparkTests" aria-hidden="true"></canvas>
+        </article>
+      </div>
+
+      <div class="charts-grid">
+        <article class="card chart-wave">
+          <div class="card-header"><div class="card-title" data-i18n="overview.waveTitle">Probability density</div><div class="card-actions"><select class="select-states" id="overviewStates" aria-label="States shown" data-i18n-aria-label="solver.states"><option value="3">3</option><option value="5">5</option><option value="7">7</option></select><span class="live-badge"><span class="live-dot"></span><span data-i18n="overview.live">Live</span></span></div></div>
+          <div class="chart-container"><canvas id="overviewWaveChart" aria-label="Probability density" data-i18n-aria-label="overview.waveTitle"></canvas></div>
+          <p class="chart-fallback" id="overviewWaveFallback" hidden="">Chart library unavailable. Open Quantum Solver for the built-in plot.</p>
+        </article>
+        <article class="card chart-cal">
+          <div class="card-header"><div class="card-title" data-i18n="overview.calTitle">Calibration fit</div></div>
+          <div class="chart-container"><canvas id="overviewCalChart" aria-label="Calibration fit" data-i18n-aria-label="overview.calTitle"></canvas></div>
+          <p class="chart-fallback" id="overviewCalFallback" hidden="">Chart library unavailable. Open Sim-to-Reality to edit calibration points.</p>
+        </article>
+        <article class="card status-card chart-status">
+          <div class="card-header"><div class="card-title" data-i18n="overview.statusTitle">Simulation status</div></div>
+          <div class="status-row"><span class="status-label" data-i18n="overview.model">Model</span><span class="status-value" id="statusModel">—</span></div>
+          <div class="status-row"><span class="status-label" data-i18n="overview.grid">Grid</span><span class="status-value" id="statusGrid">—</span></div>
+          <div class="status-row"><span class="status-label" data-i18n="overview.statesLabel">States</span><span class="status-value" id="statusStates">—</span></div>
+          <div class="status-ready"><div class="status-ready-header"><span class="status-ready-dot"></span><span data-i18n="overview.ready">Ready</span></div><div class="status-ready-text" data-i18n="overview.readyText">The solver and measurement tools are initialized.</div></div>
+        </article>
+      </div>
+
+      <div class="bottom-grid">
+        <article class="card">
+          <div class="card-header"><div class="card-title" data-i18n="overview.outputTitle">Simulation output</div><button id="overviewCodeBtn" class="secondary small" type="button" data-i18n="overview.viewCode">View Python code</button></div>
+          <pre id="overviewOutput" class="execution-output" aria-live="polite"></pre>
+        </article>
+        <article class="card">
+          <div class="card-header"><div class="card-title" data-i18n="overview.detailsTitle">Simulation details</div></div>
+          <div class="table-wrap"><table class="details-table"><thead><tr><th data-i18n="overview.state">State</th><th data-i18n="overview.energy">Energy</th><th data-i18n="overview.xExpect">⟨x⟩</th><th data-i18n="overview.x2Expect">⟨x²⟩</th><th data-i18n="overview.norm">Norm</th></tr></thead><tbody id="overviewDetailsBody"><tr><td colspan="5" data-i18n="overview.noData">Run the solver to see results.</td></tr></tbody></table></div>
+          <div class="meta-grid">
+            <div class="meta-item"><div class="meta-label" data-i18n="overview.dataset">Dataset</div><div class="meta-value" id="overviewDataset">—</div></div>
+            <div class="meta-item"><div class="meta-label" data-i18n="overview.lastRun">Last run</div><div class="meta-value" id="lastRun">—</div></div>
+            <div class="meta-item"><div class="meta-label" data-i18n="overview.duration">Duration</div><div class="meta-value" id="duration">—</div></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="panel-solver" class="panel" aria-labelledby="solverHeading" hidden="">
+      <div class="page-head"><div><h2 id="solverHeading" data-i18n="solver.pageTitle">Quantum solver</h2><p data-i18n="solver.pageDesc">Choose a potential, solve the eigenproblem, and inspect each stationary state.</p></div></div>
+      <div class="grid2">
+        <div class="card">
+          <h3 data-i18n="solver.heading">1 · Choose a potential</h3>
+          <label for="potentialSel" data-i18n="solver.potential">Potential V(x)</label>
+          <select id="potentialSel"><option value="well" data-i18n="pot.well">Infinite square well</option><option value="harmonic" data-i18n="pot.harmonic">Harmonic oscillator</option><option value="barrier" data-i18n="pot.barrier">Square barrier</option><option value="doublewell" data-i18n="pot.doublewell">Double well</option><option value="finitewell" data-i18n="pot.finitewell">Finite square well</option></select>
+          <div class="control" id="ctlL"><label for="paramL"><span data-i18n="solver.L">Well width L</span> <output id="outL">2.0</output></label><input type="range" id="paramL" min="0.5" max="5" step="0.1" value="2"></div>
+          <div class="control" id="ctlOmega" hidden=""><label for="paramOmega"><span data-i18n="solver.omega">Frequency ω</span> <output id="outOmega">1.0</output></label><input type="range" id="paramOmega" min="0.3" max="3" step="0.1" value="1"></div>
+          <div class="control" id="ctlV0" hidden=""><label for="paramV0"><span data-i18n="solver.V0">Barrier height V₀</span> <output id="outV0">5.0</output></label><input type="range" id="paramV0" min="0.5" max="12" step="0.5" value="5"></div>
+          <div class="control" id="ctlA" hidden=""><label for="paramA"><span data-i18n="solver.a">Half-width a</span> <output id="outA">0.5</output></label><input type="range" id="paramA" min="0.2" max="1.5" step="0.1" value="0.5"></div>
+          <div class="row2"><div><label for="nGrid" data-i18n="solver.grid">Grid points</label><select id="nGrid"><option>120</option><option selected="">200</option><option>320</option><option>480</option></select></div><div><label for="nStates" data-i18n="solver.states">States shown</label><select id="nStates"><option>3</option><option>5</option><option>7</option></select></div></div>
+          <label for="stateSel" data-i18n="solver.state">Inspect state n</label><select id="stateSel"></select>
+          <button id="solveBtn" class="primary" type="button" data-i18n="solver.solve">Solve Schrödinger equation</button>
+          <p class="formula">−½ ψ″ + V(x) ψ = E ψ</p><p id="analyticNote" class="note" aria-live="polite"></p>
+        </div>
+        <div class="card"><h3 data-i18n="solver.plotTitle">Wavefunctions &amp; potential</h3><canvas id="waveCanvas" width="800" height="420" aria-label="Wavefunctions &amp; potential" data-i18n-aria-label="solver.plotTitle"></canvas><div class="legend"><span class="sw teal"></span><span data-i18n="legend.psi">ψₙ(x)</span><span class="sw amber"></span><span data-i18n="legend.pot">V(x)</span><span class="sw grey"></span><span data-i18n="legend.prob">|ψ|² selected</span></div><div id="energyTableWrap" class="table-wrap"></div></div>
+      </div>
+    </section>
+
+    <section id="panel-dynamics" class="panel" aria-labelledby="dynamicsHeading" hidden="">
+      <div class="page-head"><div><h2 id="dynamicsHeading" data-i18n="time.heading">Time lab — from state to measurement</h2><p data-i18n="time.desc">Propagate a wavepacket with a norm-conserving solver, inspect momentum, then sample individual Born-rule outcomes.</p></div></div>
+      <div class="grid2">
+        <div class="card">
+          <h3 data-i18n="time.setup">1 · Define the initial state</h3>
+          <label for="initialState" data-i18n="time.initial">Initial state</label>
+          <select id="initialState"><option value="packet" data-i18n="time.packet">Gaussian wavepacket</option><option value="ground" data-i18n="time.ground">Computed ground state</option></select>
+          <div class="control"><label for="packetCentre"><span data-i18n="time.centre">Packet centre x₀</span> <output id="outCentre">-1.00</output></label><input type="range" id="packetCentre" min="-4" max="4" step="0.1" value="-1"></div>
+          <div class="control"><label for="packetMomentum"><span data-i18n="time.momentum">Initial momentum p₀</span> <output id="outMomentum">2.00</output></label><input type="range" id="packetMomentum" min="-4" max="4" step="0.1" value="2"></div>
+          <div class="control"><label for="packetSigma"><span data-i18n="time.sigma">Packet width σ</span> <output id="outSigmaPacket">0.30</output></label><input type="range" id="packetSigma" min="0.1" max="1" step="0.05" value="0.3"></div>
+          <div class="row2"><div class="control"><label for="evolutionTime"><span data-i18n="time.duration">Duration</span> <output id="outDuration">4.00</output></label><input type="range" id="evolutionTime" min="0.5" max="12" step="0.5" value="4"></div><div class="control"><label for="evolutionSteps"><span data-i18n="time.steps">Time steps</span> <output id="outSteps">120</output></label><input type="range" id="evolutionSteps" min="40" max="300" step="20" value="120"></div></div>
+          <button id="evolveBtn" class="primary" type="button" data-i18n="time.run">Run time evolution</button>
+          <p id="timeStatus" class="note" aria-live="polite">Uses the latest stationary-solver potential and grid.</p>
+        </div>
+        <div class="card">
+          <h3 data-i18n="time.heatTitle">2 · Probability density through time</h3>
+          <p id="heatEmpty" class="note">Run the evolution to generate the space–time map.</p>
+          <canvas id="heatCanvas" width="900" height="320" aria-label="2 · Probability density through time" data-i18n-aria-label="time.heatTitle" hidden=""></canvas>
+          <p id="heatCaption" class="note"></p>
+          <div class="control"><label for="timeSlider"><span data-i18n="time.inspect">Inspect time t</span> <output id="outTime">0.00</output></label><input type="range" id="timeSlider" min="0" max="0" step="1" value="0"></div>
+          <div id="frameObservables" class="resultBox" aria-live="polite">No frame selected.</div>
+        </div>
+      </div>
+      <div class="grid2 lab-grid">
+        <div class="card"><h3 data-i18n="time.observablesTitle">Expectation values and conserved energy</h3><div class="chart-container"><canvas id="observableChart" aria-label="Expectation values and conserved energy" data-i18n-aria-label="time.observablesTitle"></canvas></div><p id="timeChartFallback" class="note" hidden="">Chart library unavailable. Frame values and CSV export remain available.</p></div>
+        <div class="card"><h3 data-i18n="time.momentumTitle">Momentum distribution</h3><p id="momentumEmpty" class="note">Run the evolution to estimate |ψ̃(p)|² with an FFT.</p><canvas id="momentumCanvas" width="800" height="300" aria-label="Momentum distribution" data-i18n-aria-label="time.momentumTitle" hidden=""></canvas><p id="momentumCaption" class="note"></p></div>
+      </div>
+      <div class="grid2 lab-grid">
+        <div class="card"><h3 data-i18n="time.measureTitle">3 · Repeat a position measurement</h3><p class="note" data-i18n="time.measureDesc">Each outcome is sampled from |ψ(x,t)|². The histogram approaches the density as sample count grows.</p><div class="row2"><div><label for="sampleCount" data-i18n="time.samples">Measurement shots</label><select id="sampleCount"><option>100</option><option selected="">1000</option><option>10000</option></select></div><div><label for="randomSeed" data-i18n="time.seed">Random seed</label><input id="randomSeed" type="number" min="1" max="999999" step="1" value="42"></div></div><button id="measureBtn" class="secondary" type="button" data-i18n="time.measure">Sample Born-rule outcomes</button><p id="histogramEmpty" class="note">No measurement shots yet.</p><canvas id="histogramCanvas" width="800" height="260" aria-label="3 · Repeat a position measurement" data-i18n-aria-label="time.measureTitle" hidden=""></canvas><div id="measurementResult" class="resultBox" aria-live="polite">Run evolution, then sample outcomes.</div></div>
+        <div class="card"><h3 data-i18n="time.exportTitle">Reproducible experiment bundle</h3><p class="note" data-i18n="time.exportDesc">Download full wavefunction snapshots, observable time series, parameters, method, and norm-drift diagnostics as CSV and JSON in one ZIP.</p><button id="exportDataBtn" class="secondary" type="button" data-i18n="time.export">Download experiment ZIP</button><p class="note" data-i18n="time.localNote">All simulation and export runs locally in this browser. No experiment data is uploaded.</p></div>
+      </div>
+    </section>
+
+    <section id="panel-simreal" class="panel" aria-labelledby="simrealHeading" hidden="">
+      <div class="page-head"><div><h2 id="simrealHeading" data-i18n="cal.pageTitle">Simulation to reality</h2><p data-i18n="cal.pageDesc">Fit experimental reference points, then apply a measurement-noise model.</p></div></div>
+      <div class="grid2">
+        <div class="card"><h3 data-i18n="cal.heading">2 · Calibrate simulation → real units</h3><p class="note" data-i18n="cal.desc">Enter reference pairs. A least-squares line real = a·sim + b is fitted.</p><div id="calRows"></div><div class="btnrow"><button id="addCalBtn" type="button" class="secondary" data-i18n="cal.add">+ Add point</button><button id="presetCalBtn" type="button" class="secondary" data-i18n="cal.preset">Use nm example</button></div><div id="calResult" class="resultBox" aria-live="polite"></div><label for="siUnit" data-i18n="cal.unit">Length unit</label><select id="siUnit"><option value="m" data-i18n="cal.units.m">metres (m)</option><option value="nm" selected="" data-i18n="cal.units.nm">nanometres (nm)</option><option value="µm" data-i18n="cal.units.um">micrometres (µm)</option></select></div>
+        <div class="card"><h3 data-i18n="noise.heading">3 · Add realistic measurement noise</h3><label for="noiseType" data-i18n="noise.type">Noise model</label><select id="noiseType"><option value="gaussian" data-i18n="noise.options.gaussian">Gaussian — σ</option><option value="poisson" data-i18n="noise.options.poisson">Poisson (shot noise)</option><option value="uniform" data-i18n="noise.options.uniform">Uniform</option></select><div class="control"><label for="noiseSigma"><span data-i18n="noise.sigma">Noise strength</span> <output id="outSigma">0.05</output></label><input type="range" id="noiseSigma" min="0" max="0.4" step="0.01" value="0.05"></div><button id="noiseBtn" class="primary" type="button" data-i18n="noise.apply">Apply noise to |ψ|²</button><canvas id="noiseCanvas" width="800" height="340" aria-label="3 · Add realistic measurement noise" data-i18n-aria-label="noise.heading"></canvas><div id="noiseResult" class="resultBox" aria-live="polite"></div></div>
+      </div>
+    </section>
+
+    <section id="panel-mapper" class="panel" aria-labelledby="mapperHeading" hidden="">
+      <div class="page-head"><div><h2 id="mapperHeading" data-i18n="map.pageTitle">Observable mapper &amp; manifold</h2><p data-i18n="map.pageDesc">Inspect expectation values and compare phase-space integration methods.</p></div></div>
+      <div class="grid2">
+        <div class="card"><h3 data-i18n="map.heading">4 · Observable mapper</h3><p class="note" data-i18n="map.desc">Expectation values and uncertainties in natural units, with position converted using your length calibration.</p><div id="obsTable" class="table-wrap"></div><div id="obsResult" class="resultBox"></div></div>
+        <div class="card"><h3 data-i18n="manifold.heading">Manifold &amp; symplectic dynamics</h3><p class="note" data-i18n="manifold.desc">Phase-space trajectories for a harmonic oscillator. Compare symplectic leapfrog with explicit Euler.</p><div class="control"><label for="stepSize"><span data-i18n="manifold.step">Step size dt</span> <output id="outStep">0.08</output></label><input type="range" id="stepSize" min="0.02" max="0.4" step="0.02" value="0.08"></div><canvas id="phaseCanvas" width="800" height="360" aria-label="Manifold &amp; symplectic dynamics" data-i18n-aria-label="manifold.heading"></canvas><div class="legend"><span class="sw teal"></span><span data-i18n="manifold.symplectic">Symplectic (leapfrog)</span><span class="sw red"></span><span data-i18n="manifold.euler">Explicit Euler</span></div><div id="phaseResult" class="resultBox"></div></div>
+      </div>
+    </section>
+
+    <section id="panel-guide" class="panel" aria-labelledby="guideHeading" hidden="">
+      <div class="page-head"><div><h2 id="guideHeading" data-i18n="guide.heading">Reality bridge — equations to matter</h2><p data-i18n="guide.desc">Follow the complete inference chain, connect models to physical systems, and check what the numerics can and cannot establish.</p></div></div>
+      <div id="guideSteps" class="guide-pipeline" aria-label="Quantum workflow" data-i18n-aria-label="guide.pipeline"></div>
+      <div class="grid2 guide-grid">
+        <div class="card"><h3 data-i18n="guide.matterTitle">Where these equations appear in matter</h3><p class="note" data-i18n="guide.matterDesc">A model is useful when its assumptions match the apparatus. These are connections to real technologies, not claims that one simulation proves an interpretation.</p><div id="matterGrid" class="matter-grid"></div></div>
+        <div class="card"><h3 data-i18n="guide.scalingTitle">Physical-unit converter</h3><p class="note" data-i18n="guide.scalingDesc">Uses your fitted length scale and chosen length unit. With particle mass m, ℏ sets momentum, energy, and time scales; this is dimensional conversion, not a new measurement.</p><label for="physicalMass" data-i18n="guide.mass">Particle mass (kg)</label><input id="physicalMass" type="number" min="1e-40" step="any" value="9.1093837015e-31"><button id="scaleBtn" class="secondary" type="button" data-i18n="guide.scale">Calculate SI scales</button><div id="scaleResult" class="resultBox" aria-live="polite">Enter a positive mass and calculate.</div></div>
+      </div>
+      <div class="grid2 guide-grid">
+        <div class="card"><h3 data-i18n="guide.validationTitle">Numerical convergence &amp; services</h3><p class="note" data-i18n="guide.validationDesc">Re-solve the current potential on three grids. Agreement under refinement checks discretisation error; it does not replace comparison with experiment.</p><button id="validationBtn" class="secondary" type="button">Run grid-convergence check</button><div id="convergenceResult" class="table-wrap" aria-live="polite"></div><button id="exportValidationBtn" class="secondary" type="button" data-i18n="guide.exportValidation" disabled="">Download validation report</button><div id="serviceStatus" class="service-list"></div></div>
+        <div class="card"><h3 data-i18n="guide.limitsTitle">Limits and open physics</h3><ul id="guideLimits" class="guide-list"></ul><h3 class="references-title" data-i18n="guide.referencesTitle">References and further reading</h3><div id="guideReferences" class="reference-list"></div></div>
+      </div>
+    </section>
+
+    <section id="panel-tunnelling" class="panel" aria-labelledby="tunnelHeading" hidden="">
+      <div class="page-head"><div><h2 id="tunnelHeading" data-i18n="tunnel.heading">Quantum tunnelling explorer</h2><p data-i18n="tunnel.desc">Exact rectangular-barrier scattering with transmission, reflection, resonances, and complex wave plots.</p></div></div>
+      <div class="grid2"><div class="card"><h3 data-i18n="tunnel.controls">Barrier and incident energy</h3>
+        <div class="control"><label for="tunnelV0"><span data-i18n="tunnel.height">Barrier height V₀</span> <output id="tunnelV0Out">5.00</output></label><input id="tunnelV0" type="range" min="0" max="20" step="0.1" value="5"></div>
+        <div class="control"><label for="tunnelWidth"><span data-i18n="tunnel.width">Full width w</span> <output id="tunnelWidthOut">1.00</output></label><input id="tunnelWidth" type="range" min="0.1" max="4" step="0.1" value="1"></div>
+        <div class="control"><label for="tunnelEnergy"><span data-i18n="tunnel.energy">Incident energy E</span> <output id="tunnelEnergyOut">2.00</output></label><input id="tunnelEnergy" type="range" min="0.1" max="20" step="0.1" value="2"></div>
+        <div class="control"><label for="tunnelPoints"><span data-i18n="tunnel.points">Plot samples</span> <output id="tunnelPointsOut">160</output></label><input id="tunnelPoints" type="range" min="60" max="300" step="20" value="160"></div>
+        <div id="tunnelResult" class="resultBox" aria-live="polite"></div><div id="tunnelResonances" class="resultBox"></div><p class="note" data-i18n="tunnel.note">Natural units ℏ=m=1. Above-barrier resonances satisfy √(2(E−V₀))w=nπ.</p>
+      </div><div class="card"><h3 data-i18n="tunnel.waveTitle">Scattering wavefunction</h3><canvas id="tunnelCanvas" class="lab-canvas" width="900" height="420" data-i18n-aria-label="tunnel.waveTitle" aria-label="Scattering wavefunction"></canvas><p class="note" data-i18n="tunnel.waveNote">Incident amplitude is one on the left. This infinite-domain wave is flux-normalized, not spatially normalized.</p></div></div>
+      <div class="card lab-grid"><h3 data-i18n="tunnel.sweepTitle">Transmission spectrum</h3><div class="btnrow"><button id="tunnelSweepBtn" class="secondary" type="button" data-i18n="tunnel.sweep">Calculate T(E)</button><button id="tunnelExportBtn" class="secondary" type="button" data-i18n="tunnel.export">Download scattering data</button></div><canvas id="tunnelSweepCanvas" class="lab-canvas short-canvas" width="900" height="260" data-i18n-aria-label="tunnel.sweepTitle" aria-label="Transmission spectrum"></canvas><div id="tunnelSweepResult" class="resultBox" aria-live="polite"></div></div>
+    </section>
+    <section id="panel-computing" class="panel" aria-labelledby="qcHeading" hidden="">
+      <div class="page-head"><div><h2 id="qcHeading" data-i18n="qc.heading">Quantum computing basics</h2><p data-i18n="qc.desc">Prepare one qubit, apply a Pauli rotation, and compare Born probabilities with finite measurement shots.</p></div></div>
+      <div class="grid2"><div class="card"><h3 data-i18n="qc.prepare">1 · Prepare and rotate</h3>
+        <div class="control"><label for="qubitTheta"><span data-i18n="qc.theta">Bloch angle θ</span> <output id="qubitThetaOut">0.000</output></label><input id="qubitTheta" type="range" min="0" max="3.14159265" step="0.01" value="0"></div>
+        <div class="control"><label for="qubitPhi"><span data-i18n="qc.phi">Phase φ</span> <output id="qubitPhiOut">0.000</output></label><input id="qubitPhi" type="range" min="-3.14159265" max="3.14159265" step="0.01" value="0"></div>
+        <label for="qubitAxis" data-i18n="qc.axis">Rotation axis</label><select id="qubitAxis"><option value="x">X</option><option value="y" selected="">Y</option><option value="z">Z</option></select>
+        <div class="control"><label for="qubitAngle"><span data-i18n="qc.angle">Rotation angle</span> <output id="qubitAngleOut">1.571</output></label><input id="qubitAngle" type="range" min="0" max="6.2831853" step="0.01" value="1.5707963"></div>
+        <button id="qubitRotateBtn" class="primary" type="button" data-i18n="qc.rotate">Apply Pauli rotation</button><div class="btnrow"><button id="qubitHadamardBtn" class="secondary" type="button" data-i18n="qc.hadamard">Prepare |+⟩</button><button id="qubitResetBtn" class="secondary" type="button" data-i18n="qc.reset">Reset to |0⟩</button></div>
+        <div id="qubitState" class="resultBox"></div><div id="qubitProbabilities" class="resultBox" aria-live="polite"></div>
+      </div><div class="card"><h3 data-i18n="qc.blochTitle">Bloch sphere</h3><canvas id="blochCanvas" class="lab-canvas bloch-canvas" width="600" height="480" data-i18n-aria-label="qc.blochTitle" aria-label="Bloch sphere"></canvas><p class="note" data-i18n="qc.blochNote">r=(sinθcosφ, sinθsinφ, cosθ). U=cos(α/2)I−i sin(α/2)σ_axis.</p></div></div>
+      <div class="grid2 lab-grid"><div class="card"><h3 data-i18n="qc.measureTitle">2 · Measure in the Z basis</h3><div class="row2"><div><label for="qubitShots" data-i18n="qc.shots">Shots</label><select id="qubitShots"><option>100</option><option selected="">1000</option><option>10000</option></select></div><div><label for="qubitSeed" data-i18n="qc.seed">Random seed</label><input id="qubitSeed" type="number" min="1" max="999999" value="42"></div></div><div class="btnrow"><button id="qubitMeasureBtn" class="secondary" type="button" data-i18n="qc.measure">Sample measurement</button><button id="qubitExportBtn" class="secondary" type="button" data-i18n="qc.export">Download qubit data</button></div><canvas id="qubitHistogram" class="lab-canvas short-canvas" width="700" height="230" data-i18n-aria-label="qc.measureTitle" aria-label="2 · Measure in the Z basis"></canvas><div id="qubitMeasurement" class="resultBox" aria-live="polite"></div><p id="qubitExportStatus" class="note" aria-live="polite"></p></div>
+      <div class="card"><h3 data-i18n="qc.realityTitle">Real quantum computers</h3><p class="note" data-i18n="qc.reality">A qubit stores complex amplitudes; measurement yields one classical bit. One qubit cannot demonstrate entanglement.</p><p class="note" data-i18n="qc.errors">Real qubits decohere. Error correction encodes logical information in many physical qubits and repeatedly measures stabilizers.</p><p class="note" data-i18n="qc.scope">This lab is one noiseless qubit, not hardware, multi-qubit gates, or error-correcting codes.</p></div></div>
+    </section>
+    <section id="panel-transitions" class="panel" aria-labelledby="sttHeading" hidden="">
+      <div class="page-head"><div><h2 id="sttHeading" data-i18n="stt.heading">State Transition Lab</h2><p data-i18n="stt.desc">Test explicit state rules, bounded aggregation, Bell statistics, interference, and scaling hypotheses. Verified calculations are separated from speculative models.</p></div></div>
+      <div class="stt-audit-banner"><strong data-i18n="stt.auditTitle">Evidence boundary</strong><span data-i18n="stt.auditText">A finite-shot estimate can cross a bound by chance. A signaling toy is not a physical resolution of quantum nonlocality. The scaling law remains an unvalidated ansatz.</span></div>
+      <div class="grid2">
+        <div class="card"><h3 data-i18n="stt.machineTitle">1 · Typed transition machine</h3><p class="note" data-i18n="stt.machineDesc">T: State × Force → State. Enabled rules enforce both requiredForce and minimumForce; weights select among eligible rules. Blocked transitions leave the state unchanged.</p>
+          <div class="stt-rule-head" aria-hidden="true"><span></span><span data-i18n="stt.rule">Rule</span><span data-i18n="stt.requiredShort">Required F</span><span data-i18n="stt.minimumShort">Minimum F</span><span data-i18n="stt.weight">Weight</span></div><div id="sttRules" class="stt-rules"></div><div id="sttMachineControls"></div>
+          <button id="sttStepBtn" class="primary" type="button" data-i18n="stt.step">Apply deterministic transition</button><button id="sttRunMachineBtn" class="secondary" type="button" data-i18n="stt.runMachine">Run seeded batch</button><button id="sttResetMachineBtn" class="secondary" type="button" data-i18n="stt.resetMachine">Reset to ready</button>
+          <div id="sttTransitionResult" class="resultBox" aria-live="polite"></div>
+          <div class="table-wrap"><table><thead><tr><th data-i18n="stt.from">From</th><th data-i18n="stt.forceColumn">Force</th><th data-i18n="stt.ruleColumn">Rule</th><th data-i18n="stt.to">To</th></tr></thead><tbody id="sttLogBody"></tbody></table></div>
+        </div>
+        <div class="card"><h3 data-i18n="stt.gridTitle">2 · Bounded transition-box aggregation</h3><p class="note" data-i18n="stt.gridDesc">Each coarse cell sums a fixed number of fine cells and applies density once. Repeated downscaling reduces cell count; it cannot grow the grid. Round-trip error measures information lost by averaging, not exact per-run conservation.</p>
+          <div id="sttGridControls"></div><button id="sttGridBtn" class="secondary" type="button" data-i18n="stt.recalculateGrid">Recalculate mesh</button><div id="sttGridResult" class="resultBox" aria-live="polite"></div>
+          <div class="table-wrap"><table><thead><tr><th data-i18n="stt.mesh">Mesh</th><th data-i18n="stt.integrity">Integrity</th><th data-i18n="stt.maxError">Max error</th><th data-i18n="stt.status">Status</th></tr></thead><tbody id="sttMeshBody"></tbody></table></div>
+        </div>
+      </div>
+      <div class="grid2 lab-grid">
+        <div class="card"><h3 data-i18n="stt.bellTitle">3 · Bell / CHSH measurement audit</h3><p class="note" data-i18n="stt.bellDesc">Local responses use A=sign cos(a−λ), B=−sign cos(b−λ). Quantum rows are analytic singlet references with ideal random marginals. The signal toy lets Bob’s setting depend on Alice’s outcome and is deliberately nonphysical.</p>
+          <div class="row2"><div><label for="sttBellModel" data-i18n="stt.model">Correlation model</label><select id="sttBellModel"><option value="local" data-i18n="stt.models.local">Local hidden variables</option><option value="quantum" data-i18n="stt.models.quantum">Ideal quantum reference</option><option value="density" data-i18n="stt.models.density">Density-feedback hypothesis</option><option value="signal" data-i18n="stt.models.signal">Signaling toy — nonphysical</option></select></div><div><label for="sttShots" data-i18n="stt.shots">Shots per setting</label><select id="sttShots"><option>1000</option><option selected="">10000</option><option>30000</option></select></div></div>
+          <div class="row2"><div><label for="sttSeed" data-i18n="stt.seed">Random seed</label><input id="sttSeed" type="number" min="1" max="999999" value="42"></div><div><label for="sttCoupling" data-i18n="stt.coupling">Signal-toy angle shift</label><input id="sttCoupling" type="number" step="0.1" value="1.5707963"></div></div>
+          <button id="sttBellBtn" class="primary" type="button" data-i18n="stt.runBell">Run four-setting CHSH batch</button><div id="sttBellResult" class="resultBox" aria-live="polite"></div>
+          <div class="table-wrap"><table><thead><tr><th data-i18n="stt.settings">Settings (a,b)</th><th data-i18n="stt.sampleE">Sample E</th><th data-i18n="stt.standardError">Std. error</th><th data-i18n="stt.quantumE">Quantum E</th><th data-i18n="stt.bobPlus">P(B=+1)</th></tr></thead><tbody id="sttBellBody"></tbody></table></div>
+        </div>
+        <div class="card"><h3 data-i18n="stt.scalingTitle">4 · Micro–macro scaling audit</h3><p class="note" data-i18n="stt.scalingDesc">For the ansatz A_th ∝ m^1/2 f^β, the default ratios predict 10^1.5 at β=1. Fitting the cited 10^-4 ratio requires β=1/6. This is algebra, not a derived law or environmental explanation.</p><div class="formula">A_ratio = m_ratio^1/2 · f_ratio^β</div>
+          <label for="sttMassRatio" data-i18n="stt.massRatio">Mass ratio m_micro/m_macro</label><input id="sttMassRatio" type="number" step="any" min="0" value="1e-9">
+          <label for="sttFrequencyRatio" data-i18n="stt.frequencyRatio">Frequency ratio f_micro/f_macro</label><input id="sttFrequencyRatio" type="number" step="any" min="0" value="1e6">
+          <label for="sttEmpiricalRatio" data-i18n="stt.empiricalRatio">Cited amplitude ratio</label><input id="sttEmpiricalRatio" type="number" step="any" min="0" value="1e-4">
+          <div id="sttScalingResult" class="resultBox" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="grid2 lab-grid">
+        <div class="card"><h3 data-i18n="stt.interferenceTitle">5 · Two-port interference and visibility</h3><p class="note" data-i18n="stt.interferenceDesc">For one photon, P₁(φ)=½[1+V cos φ] and P₂=1−P₁. Visibility V is a phenomenological coherence parameter, not a sensor-derived quantity. The two output probabilities sum to one at every phase.</p>
+          <div class="control"><label for="sttVisibility"><span data-i18n="stt.visibility">Visibility V</span> <output id="sttVisibilityOut">0.80</output></label><input id="sttVisibility" type="range" min="0" max="1" step="0.05" value="0.8"></div><canvas id="sttInterferenceCanvas" class="lab-canvas short-canvas" width="800" height="260" aria-label="5 · Two-port interference and visibility" data-i18n-aria-label="stt.interferenceTitle"></canvas><div id="sttInterferenceResult" class="resultBox" aria-live="polite"></div>
+        </div>
+        <div class="card"><h3 data-i18n="stt.exportTitle">6 · Reproducible audit bundle</h3><p class="note" data-i18n="stt.exportDesc">Export the latest Bell batch, scaling audit, rules, and an evidence-boundary note. The ZIP includes SHA-256 hashes. Run the browser tests to check force gating, seeded repeatability, bounded grids, CHSH references, signaling detection, and scaling arithmetic.</p><button id="sttExportBtn" class="secondary" type="button" data-i18n="stt.export">Download state-transition audit</button><p id="sttExportStatus" class="note" aria-live="polite"></p></div>
+      </div>
+    </section>
+    <section id="panel-fields" class="panel" aria-labelledby="fieldHeading" hidden="">
+      <div class="page-head"><div><h2 id="fieldHeading" data-i18n="field.heading">Solver-seeded vector fields</h2><p data-i18n="field.desc">Grow a reproducible classical trajectory from the selected quantum state's ⟨x⟩ and ⟨p⟩.</p></div></div>
+      <div class="grid2"><div class="card"><h3 data-i18n="field.controls">Seed and equations</h3><div class="control"><label for="fieldSeed"><span data-i18n="field.seed">Trajectory seed</span> <output id="fieldSeedOut">1</output></label><input id="fieldSeed" type="range" min="1" max="999999" step="1" value="1"></div><button id="fieldGrowBtn" class="primary" type="button" data-i18n="field.grow">Grow next vector field</button><div id="fieldEquation" class="resultBox"></div><div id="fieldResult" class="resultBox" aria-live="polite"></div><button id="fieldExportBtn" class="secondary" type="button" data-i18n="field.export">Download trajectory CSV</button><p class="note" data-i18n="field.honest">F=−dV/dx and q̇=p use the current potential. The seed changes only the classical initial condition; it is not a hidden quantum variable.</p></div>
+      <div class="card"><h3 data-i18n="field.plotTitle">Position–momentum vector field</h3><canvas id="fieldCanvas" class="lab-canvas" width="900" height="480" data-i18n-aria-label="field.plotTitle" aria-label="Position–momentum vector field"></canvas><p class="note" data-i18n="field.plotNote">Teal: leapfrog trajectory. Blue: local flow. Amber: seeded initial point.</p></div></div>
+    </section>
+    <section id="panel-sensors" class="panel" aria-labelledby="sensorHeading" hidden="">
+      <div class="page-head"><div><h2 id="sensorHeading" data-i18n="sensor.heading">Reality sensors · classical coupling</h2><p data-i18n="sensor.desc">Use permitted motion or magnetometer data to drive a classical oscillator and inspect its spectrum. This is not a quantum measurement.</p></div></div>
+      <div class="grid2"><div class="card"><h3 data-i18n="sensor.controls">Sensor input and response</h3>
+        <label for="sensorSource" data-i18n="sensor.source">Input source</label><select id="sensorSource"><option value="motion" data-i18n="sensor.sources.motion">Device motion</option><option value="magnetic" data-i18n="sensor.sources.magnetic">Magnetometer (if available)</option><option value="synthetic" data-i18n="sensor.sources.synthetic">Synthetic test signal</option></select>
+        <button id="sensorStartBtn" class="primary" type="button">Enable sensor</button><div class="btnrow"><button id="sensorResetBtn" class="secondary" type="button" data-i18n="sensor.reset">Reset response</button><button id="sensorExportBtn" class="secondary" type="button" data-i18n="sensor.export">Download local data</button></div><p id="sensorStatus" class="note" aria-live="polite"></p>
+        <div class="control"><label for="sensorFrequency"><span data-i18n="sensor.frequency">Natural frequency ω</span> <output id="sensorFrequencyOut">2.40</output></label><input id="sensorFrequency" type="range" min="0.5" max="6" step="0.1" value="2.4"></div>
+        <div class="control"><label for="sensorDamping"><span data-i18n="sensor.damping">Damping ζ</span> <output id="sensorDampingOut">0.16</output></label><input id="sensorDamping" type="range" min="0" max="1" step="0.01" value="0.16"></div>
+        <div class="control"><label for="sensorCoupling"><span data-i18n="sensor.coupling">Sensor coupling</span> <output id="sensorCouplingOut">0.35</output></label><input id="sensorCoupling" type="range" min="0" max="2" step="0.05" value="0.35"></div>
+        <div id="sensorReading" class="resultBox" aria-live="off"></div><div id="sensorEquation" class="resultBox"></div><p class="note" data-i18n="sensor.privacy">Sensors start only after permission where required. Readings stay in this tab and are uploaded nowhere. Export occurs only when requested.</p>
+      </div><div class="card"><h3 data-i18n="sensor.plotTitle">Live classical response q(t)</h3><canvas id="sensorCanvas" class="lab-canvas" width="900" height="420" data-i18n-aria-label="sensor.plotTitle" aria-label="Live classical response q(t)"></canvas><p class="formula">q̈ + 2ζωq̇ + ω²q = c·s(t)sin(0.7t)</p><p class="note" data-i18n="sensor.limit">s(t) is acceleration, rotation, or magnetic-field magnitude in its native unit. Acceleration may include gravity. This phenomenological coupling is not a fundamental quantum–sensor interaction.</p><p class="formula">B_z ∼ μ₀gμ_B N⟨s_z⟩/(4πr³)</p><p class="note" data-i18n="sensor.physics">The dipole expression is an order-of-magnitude collective-spin model with geometry factor one. A phone cannot resolve single-spin fields; camera pixels are not used as calibrated photon counters.</p></div></div>
+      <div class="card lab-grid"><h3 data-i18n="sensor.spectrumTitle">Local Welch power-spectral density</h3><div class="row2"><div><label for="sensorChannel" data-i18n="sensor.channel">Analysis channel</label><select id="sensorChannel"><option value="magnitude" data-i18n="sensor.channels.magnitude">Vector magnitude</option><option value="x" data-i18n="sensor.channels.x">X axis</option><option value="y" data-i18n="sensor.channels.y">Y axis</option><option value="z" data-i18n="sensor.channels.z">Z axis</option></select></div><div><button id="sensorAnalyzeBtn" class="secondary" type="button" data-i18n="sensor.analyze">Analyze recorded samples</button></div></div><canvas id="sensorSpectrumCanvas" class="lab-canvas short-canvas" width="900" height="280" data-i18n-aria-label="sensor.spectrumTitle" aria-label="Local Welch power-spectral density"></canvas><div id="sensorAnalysis" class="resultBox" aria-live="polite"></div></div>
+    </section>
+    <section id="panel-cops" class="panel" aria-labelledby="copsHeading" hidden="">
+      <div class="page-head"><div><h2 id="copsHeading" data-i18n="cops.heading">COPS — Oscillation &amp; PID Control Lab</h2><p data-i18n="cops.desc">A deterministic damped-oscillator and feedback laboratory. It simulates a model only; it does not control hardware or validate a physical device.</p></div></div>
+      <div class="cops-equation formula">ÿ + 2ζωₙẏ + ωₙ²y = u + d + f·ωₙ²r · e = r − yₘ · Df[k] = αDf[k−1] − (1−α)(yₘ[k]−yₘ[k−1])/Δt</div>
+      <div class="grid2">
+        <div class="card">
+          <h3 data-i18n="cops.plant">1 · Plant and reference</h3>
+          <div class="row2"><div><label for="copsReference" data-i18n="cops.reference">Reference r</label><input id="copsReference" type="number" step="0.1" value="3.8"></div><div><label for="copsDuration" data-i18n="cops.duration">Duration (s)</label><input id="copsDuration" type="number" min="2" max="120" step="1" value="40"></div></div>
+          <div class="control"><label for="copsWn"><span data-i18n="cops.wn">Natural frequency ωₙ (rad/s)</span> <output id="copsWnOut">1.40</output></label><input id="copsWn" type="range" min="0.4" max="4" step="0.05" value="1.4"></div>
+          <div class="control"><label for="copsZeta"><span data-i18n="cops.zeta">Damping ratio ζ</span> <output id="copsZetaOut">0.18</output></label><input id="copsZeta" type="range" min="0" max="1.5" step="0.01" value="0.18"></div>
+          <div class="row2"><div><label for="copsInitialPosition" data-i18n="cops.initialPosition">Initial position</label><input id="copsInitialPosition" type="number" step="0.1" value="0"></div><div><label for="copsInitialVelocity" data-i18n="cops.initialVelocity">Initial velocity</label><input id="copsInitialVelocity" type="number" step="0.1" value="0"></div></div>
+          <label class="checkLabel"><input id="copsFeedforward" type="checkbox" checked=""><span data-i18n="cops.feedforward">Reference precompensation ωₙ²r</span></label>
+          <p class="note" data-i18n="cops.feedforwardNote">When enabled, the reference is an open-loop equilibrium. PID corrects initial deviations, disturbances, and dynamic errors; it is not solely responsible for static tracking.</p>
+          <h3 data-i18n="cops.controller">2 · Filtered PID and supervision</h3>
+          <div class="row3"><div><label for="copsKp">Kp</label><input id="copsKp" type="number" min="0" step="0.05" value="2.4"></div><div><label for="copsKi">Ki</label><input id="copsKi" type="number" min="0" step="0.05" value="0.8"></div><div><label for="copsKd">Kd</label><input id="copsKd" type="number" min="0" step="0.05" value="0.35"></div></div>
+          <div class="row3"><div><label for="copsMaxForce" data-i18n="cops.maxForce">Force limit ±u</label><input id="copsMaxForce" type="number" min="0.1" step="0.5" value="8"></div><div><label for="copsMaxIntegral" data-i18n="cops.maxIntegral">Integral limit ±I</label><input id="copsMaxIntegral" type="number" min="0" step="0.1" value="3"></div><div><label for="copsDerivativeTau" data-i18n="cops.derivativeTau">Derivative filter τ (s)</label><input id="copsDerivativeTau" type="number" min="0" step="0.01" value="0.1"></div></div>
+          <div class="row2"><div><label for="copsNoise" data-i18n="cops.noise">Measurement noise σ</label><input id="copsNoise" type="number" min="0" step="0.001" value="0"></div><div><label for="copsSeed" data-i18n="cops.seed">Noise seed</label><input id="copsSeed" type="number" min="1" step="1" value="42"></div></div>
+          <label class="checkLabel"><input id="copsAdaptive" type="checkbox"><span data-i18n="cops.adaptive">Adaptive gain scheduling (experimental)</span></label>
+          <p class="note" data-i18n="cops.adaptiveNote">Scheduling changes gains by error band. Stable gains in each band do not prove stability across switching; use the robustness audit.</p>
+          <div class="btnrow cops-actions"><button id="copsRunBtn" class="primary" type="button">Run</button><button id="copsStepBtn" class="secondary" type="button" data-i18n="cops.step">Step</button><button id="copsResetBtn" class="secondary" type="button" data-i18n="cops.reset">Reset</button></div>
+          <div class="btnrow cops-actions"><button id="copsInjectBtn" class="secondary" type="button" data-i18n="cops.inject">Inject d = +1</button><button id="copsClearBtn" class="secondary" type="button" data-i18n="cops.clear">Clear disturbance</button></div>
+          <p id="copsStatus" class="note" aria-live="polite"></p>
+        </div>
+        <div class="card">
+          <h3 data-i18n="cops.response">Closed-loop response</h3>
+          <canvas id="copsResponseCanvas" class="lab-canvas" width="900" height="360" aria-label="Closed-loop response" data-i18n-aria-label="cops.response"></canvas>
+          <div class="legend"><span class="sw teal"></span><span data-i18n="cops.position">Position y</span><span class="sw amber"></span><span data-i18n="cops.referenceLegend">Reference r</span><span class="sw grey"></span><span data-i18n="cops.measurement">Noisy measurement</span></div>
+          <canvas id="copsForceCanvas" class="lab-canvas short-canvas" width="900" height="240" aria-label="Control force and tracking error" data-i18n-aria-label="cops.forcePlot"></canvas>
+          <div id="copsMetrics" class="resultBox" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="grid2 lab-grid">
+        <div class="card">
+          <h3 data-i18n="cops.tuning">3 · Tuning and synthesis</h3>
+          <p class="note" data-i18n="cops.tuningNote">Simulation optimization is the primary tuning method. Relay/Ziegler–Nichols is an aggressive baseline, not an automatically safe final controller. Pole placement here is PD-only and provides no integral disturbance rejection.</p>
+          <p class="note" data-i18n="cops.relayNote">The relay experiment temporarily disables PID, scheduling, noise, and reference precompensation. It identifies the idealized plant without actuator saturation; the resulting classical gains can still saturate when applied.</p>
+          <div class="btnrow"><button id="copsOptimizeBtn" class="primary" type="button" data-i18n="cops.optimize">Optimize &amp; apply PID</button><button id="copsRelayBtn" class="secondary" type="button" data-i18n="cops.relay">Run relay baseline</button><button id="copsPoleBtn" class="secondary" type="button" data-i18n="cops.poles">Apply PD pole placement</button></div>
+          <div class="row2"><div><label for="copsDesiredWn" data-i18n="cops.desiredWn">Desired ωₙ (rad/s)</label><input id="copsDesiredWn" type="number" min="0.1" step="0.1" value="2.4"></div><div><label for="copsDesiredZeta" data-i18n="cops.desiredZeta">Desired ζ</label><input id="copsDesiredZeta" type="number" min="0.05" step="0.05" value="0.9"></div></div>
+          <button id="copsApplyRelayBtn" class="secondary" type="button" data-i18n="cops.applyRelay" hidden="">Apply relay gains</button>
+          <div id="copsTuningResult" class="resultBox" aria-live="polite"></div>
+        </div>
+        <div class="card">
+          <h3 data-i18n="cops.frequency">4 · Frequency domain and stability</h3>
+          <button id="copsBodeBtn" class="secondary" type="button" data-i18n="cops.analyze">Analyze open loop</button>
+          <canvas id="copsBodeCanvas" class="lab-canvas short-canvas" width="900" height="300" aria-label="4 · Frequency domain and stability" data-i18n-aria-label="cops.frequency"></canvas>
+          <div id="copsStabilityResult" class="resultBox" aria-live="polite"></div>
+          <p class="note" data-i18n="cops.marginNote">Margins describe the continuous linearized loop with filtered derivative and no scheduling, noise, or extra delay. Gain margin is unavailable when no phase crossover is found; it is not reported as infinite.</p>
+        </div>
+      </div>
+      <div class="card lab-grid">
+        <h3 data-i18n="cops.robustness">5 · Parameter robustness audit</h3>
+        <p class="note" data-i18n="cops.robustnessNote">Sweep natural frequency and damping around the nominal plant. Acceptance limits are explicit simulation criteria, not a stability proof or hardware certification.</p>
+        <div class="row3"><div><label for="copsVariation" data-i18n="cops.variation">Parameter variation ±</label><input id="copsVariation" type="number" min="0" max="0.6" step="0.05" value="0.25"></div><div><label for="copsMaxOvershoot" data-i18n="cops.maxOvershoot">Maximum overshoot (%)</label><input id="copsMaxOvershoot" type="number" min="0" step="5" value="35"></div><div><label for="copsMaxSettling" data-i18n="cops.maxSettling">Maximum settling (s)</label><input id="copsMaxSettling" type="number" min="1" step="1" value="40"></div></div>
+        <button id="copsRobustnessBtn" class="secondary" type="button" data-i18n="cops.runRobustness">Run 5 × 5 robustness sweep</button>
+        <div id="copsRobustnessResult" class="resultBox" aria-live="polite"></div><div id="copsRobustnessTable" class="table-wrap"></div>
+      </div>
+      <div class="card lab-grid">
+        <h3 data-i18n="cops.export">6 · Reproducible local exports</h3>
+        <p class="note" data-i18n="cops.exportNote">Exports contain the complete fixed-step time series, controller states, configuration, analysis settings, and method notes. No sensor or experiment data is uploaded.</p>
+        <div class="btnrow"><button id="copsExportCsvBtn" class="secondary" type="button" data-i18n="cops.exportCsv">Download time-series CSV</button><button id="copsExportJsonBtn" class="secondary" type="button" data-i18n="cops.exportJson">Download run JSON</button><button id="copsExportBodeBtn" class="secondary" type="button" data-i18n="cops.exportBode">Download Bode CSV</button><button id="copsExportZipBtn" class="secondary" type="button" data-i18n="cops.exportZip">Download audit ZIP</button></div>
+        <p id="copsExportStatus" class="note" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section id="panel-alchemy" class="panel" aria-labelledby="alchemyHeading" hidden="">
+      <div class="page-head"><div><h2 id="alchemyHeading" data-i18n="alchemy.heading">Alchemical equation solver &amp; converter</h2><p data-i18n="alchemy.desc">Validated physical equations, unit-aware converters, and a separate symbolic mapping layer. No transformation of physical matter is claimed.</p></div></div>
+      <div class="auditNotice"><strong data-i18n="alchemy.auditTitle">Audit boundary</strong><span data-i18n="alchemy.auditText">The original arbitrary mass multipliers, perfection indices, fake Ed25519 signatures, and random purity/coherence displays were removed. SHA-256 hashes provide integrity only, not a digital signature.</span></div>
+      <div class="grid2">
+        <div class="card"><h3 data-i18n="alchemy.thermo">1 · Thermodynamics &amp; kinetics</h3>
+          <label for="alchemyEquation" data-i18n="alchemy.equation">Equation</label><select id="alchemyEquation"><option value="gibbs" data-i18n="alchemy.gibbs">Gibbs free energy</option><option value="arrhenius" data-i18n="alchemy.arrhenius">Arrhenius rate</option><option value="clausius" data-i18n="alchemy.clausius">Clausius–Clapeyron</option><option value="stokes" data-i18n="alchemy.stokes">Stokes settling</option><option value="michaelis" data-i18n="alchemy.michaelis">Michaelis–Menten</option><option value="decay" data-i18n="alchemy.decay">Radioactive decay</option></select>
+          <div id="alchemyInputs"></div>
+          <button id="alchemySolveBtn" class="primary" type="button" data-i18n="alchemy.solve">Solve equation</button>
+          <div id="alchemyResult" class="resultBox" aria-live="polite"></div>
+        </div>
+        <div class="card"><h3 data-i18n="alchemy.fmo">2 · Seven-site FMO Lindblad simulation</h3>
+          <p class="note" data-i18n="alchemy.fmoNote">Published site energies/couplings from Adolphs &amp; Renger (2006), f=0.8 point-dipole set. RK4 integrates populations, coherences, local dephasing, and a site-3 sink. Results are model outputs, not the dashboard’s former 92.45% claim.</p>
+          <div class="row3"><div><label for="fmoInitial" data-i18n="alchemy.initialSite">Initial site</label><select id="fmoInitial"><option value="0">1</option><option value="1">2</option><option value="5">6</option><option value="6">7</option></select></div><div><label for="fmoDephasing" data-i18n="alchemy.dephasing">Dephasing (ps⁻¹)</label><input id="fmoDephasing" type="number" min="0" max="20" step="0.05" value="0.15"></div><div><label for="fmoSink" data-i18n="alchemy.sink">Sink rate (ps⁻¹)</label><input id="fmoSink" type="number" min="0" max="20" step="0.1" value="0.8"></div></div>
+          <div class="row2"><div><label for="fmoDuration" data-i18n="alchemy.duration">Duration (ps)</label><input id="fmoDuration" type="number" min="0.1" max="20" step="0.5" value="5"></div><div><label for="fmoDt" data-i18n="alchemy.timestep">Time step (ps)</label><input id="fmoDt" type="number" min="0.001" max="0.05" step="0.001" value="0.005"></div></div>
+          <button id="fmoRunBtn" class="primary" type="button" data-i18n="alchemy.runFmo">Run Lindblad model</button>
+          <canvas id="fmoCanvas" class="lab-canvas" width="900" height="360" aria-label="FMO site populations" data-i18n-aria-label="alchemy.fmoPlot"></canvas>
+          <div id="fmoResult" class="resultBox" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="grid2 lab-grid">
+        <div class="card"><h3 data-i18n="alchemy.nuclear">3 · Nuclear &amp; stoichiometric mapper</h3>
+          <div class="row3"><div><label for="nuclearZ">Z</label><input id="nuclearZ" type="number" min="1" step="1" value="2"></div><div><label for="nuclearA">A</label><input id="nuclearA" type="number" min="1" step="1" value="4"></div><div><label for="nuclearMass" data-i18n="alchemy.atomicMass">Atomic mass (u)</label><input id="nuclearMass" type="number" min="0.000001" step="any" value="4.00260325413"></div></div>
+          <button id="nuclearBtn" class="secondary" type="button" data-i18n="alchemy.binding">Calculate binding energy</button>
+          <div class="row2"><div><label for="isotopeHalfLife" data-i18n="alchemy.halfLife">Half-life (hours)</label><input id="isotopeHalfLife" type="number" min="0.000001" step="any" value="64.14"></div><div><label for="isotopeTime" data-i18n="alchemy.elapsed">Elapsed (hours)</label><input id="isotopeTime" type="number" min="0" step="any" value="64.14"></div></div>
+          <button id="isotopeBtn" class="secondary" type="button" data-i18n="alchemy.decayCalc">Calculate Hg-197 → Au-197 decay</button>
+          <div id="nuclearResult" class="resultBox" aria-live="polite"></div>
+          <p class="note" data-i18n="alchemy.nuclearNote">Atomic binding uses neutral atomic masses and Z hydrogen atoms. Hg-197 electron capture is a documented nuclear pathway; it is not a practical alchemical production process.</p>
+        </div>
+        <div class="card"><h3 data-i18n="alchemy.symbolic">4 · Symbolic converter (non-physical)</h3>
+          <div class="row2"><div><label for="qualityHot" data-i18n="alchemy.hot">Hot +1 / cold −1</label><input id="qualityHot" type="number" min="-1" max="1" step="0.1" value="1"></div><div><label for="qualityWet" data-i18n="alchemy.wet">Wet +1 / dry −1</label><input id="qualityWet" type="number" min="-1" max="1" step="0.1" value="-1"></div></div>
+          <button id="qualityBtn" class="secondary" type="button" data-i18n="alchemy.classify">Classify qualities</button>
+          <div class="row3"><div><label for="triaSulfur" data-i18n="alchemy.sulfur">Sulfur weight</label><input id="triaSulfur" type="number" min="0" step="0.1" value="0.45"></div><div><label for="triaMercury" data-i18n="alchemy.mercury">Mercury weight</label><input id="triaMercury" type="number" min="0" step="0.1" value="0.35"></div><div><label for="triaSalt" data-i18n="alchemy.salt">Salt weight</label><input id="triaSalt" type="number" min="0" step="0.1" value="0.2"></div></div>
+          <button id="triaBtn" class="secondary" type="button" data-i18n="alchemy.normalize">Normalize Tria Prima</button>
+          <div id="symbolicResult" class="resultBox" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="card lab-grid"><h3 data-i18n="alchemy.export">5 · Reproducible export</h3><div class="btnrow"><button id="alchemyExportBtn" class="secondary" type="button" data-i18n="alchemy.exportJson">Download results JSON</button><button id="alchemyFmoCsvBtn" class="secondary" type="button" data-i18n="alchemy.exportFmo">Download FMO CSV</button></div><p id="alchemyExportStatus" class="note" aria-live="polite"></p></div>
+      <div class="card lab-grid"><h3 data-i18n="alchemy.converter">6 · Stoichiometry &amp; dilution converter</h3>
+        <div class="row3"><div><label for="converterMass" data-i18n="alchemy.reactantMass">Reactant mass (g)</label><input id="converterMass" type="number" min="0.000001" step="any" value="10"></div><div><label for="converterReactantMm" data-i18n="alchemy.reactantMm">Reactant molar mass (g/mol)</label><input id="converterReactantMm" type="number" min="0.000001" step="any" value="196.97"></div><div><label for="converterProductMm" data-i18n="alchemy.productMm">Product molar mass (g/mol)</label><input id="converterProductMm" type="number" min="0.000001" step="any" value="339.79"></div></div>
+        <div class="row2"><div><label for="converterReactantCoeff" data-i18n="alchemy.reactantCoeff">Reactant coefficient</label><input id="converterReactantCoeff" type="number" min="0.000001" step="any" value="1"></div><div><label for="converterProductCoeff" data-i18n="alchemy.productCoeff">Product coefficient</label><input id="converterProductCoeff" type="number" min="0.000001" step="any" value="1"></div></div>
+        <button id="converterBtn" class="secondary" type="button" data-i18n="alchemy.calculateYield">Calculate theoretical yield</button><div id="converterResult" class="resultBox" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section id="panel-entanglement" class="panel" aria-labelledby="entanglementHeading" hidden="">
+      <div class="page-head"><div><h2 id="entanglementHeading" data-i18n="entanglement.heading">Entanglement &amp; evidence laboratory</h2><p data-i18n="entanglement.desc">Exact two-qubit state vectors, seeded measurements, CHSH statistics, lifecycle records, and hash-chained evidence. Simulation only—no hardware or QKD.</p></div></div>
+      <div class="auditNotice"><strong data-i18n="entanglement.auditTitle">Evidence boundary</strong><span data-i18n="entanglement.auditText">“Entangled pair” below is a mathematical state-vector record, not a phone-controlled physical operation. Hash chaining detects edits; it is not signing, external timestamping, calibration, or independent validation.</span></div>
+      <div class="grid2">
+        <div class="card"><h3 data-i18n="entanglement.prepare">1 · Prepare and transform a pair</h3>
+          <label for="pairInitial" data-i18n="entanglement.initial">Initial state</label><select id="pairInitial"><option value="product" data-i18n="entanglement.product">|00⟩ product state</option><option value="phi+">|Φ+⟩ Bell state</option><option value="phi-">|Φ−⟩ Bell state</option><option value="psi+">|Ψ+⟩ Bell state</option><option value="psi-">|Ψ−⟩ singlet</option></select>
+          <label for="pairGate" data-i18n="entanglement.gate">Gate</label><select id="pairGate"><option value="h0">H on qubit 0</option><option value="h1">H on qubit 1</option><option value="cnot01">CNOT 0 → 1</option><option value="cnot10">CNOT 1 → 0</option><option value="x0">X on qubit 0</option><option value="x1">X on qubit 1</option></select>
+          <div class="btnrow"><button id="pairResetBtn" class="secondary" type="button" data-i18n="entanglement.reset">Reset state</button><button id="pairGateBtn" class="primary compact" type="button" data-i18n="entanglement.apply">Apply gate</button></div>
+          <div id="pairState" class="resultBox" aria-live="polite"></div>
+          <canvas id="pairCanvas" class="lab-canvas short-canvas" width="700" height="300" aria-label="Two-qubit outcome probabilities" data-i18n-aria-label="entanglement.plot"></canvas>
+        </div>
+        <div class="card"><h3 data-i18n="entanglement.measure">2 · Measure and test CHSH</h3>
+          <div class="row2"><div><label for="pairBasisA" data-i18n="entanglement.basisA">Qubit 0 basis</label><select id="pairBasisA"><option value="z">Z</option><option value="x">X</option><option value="y">Y</option></select></div><div><label for="pairBasisB" data-i18n="entanglement.basisB">Qubit 1 basis</label><select id="pairBasisB"><option value="z">Z</option><option value="x">X</option><option value="y">Y</option></select></div></div>
+          <div class="row2"><div><label for="pairShots" data-i18n="entanglement.shots">Shots per setting</label><input id="pairShots" type="number" min="100" max="100000" step="100" value="5000"></div><div><label for="pairSeed" data-i18n="entanglement.seed">Random seed</label><input id="pairSeed" type="number" min="1" step="1" value="42"></div></div>
+          <div class="btnrow"><button id="pairMeasureBtn" class="secondary" type="button" data-i18n="entanglement.measureBtn">Measure current bases</button><button id="pairChshBtn" class="primary compact" type="button" data-i18n="entanglement.chshBtn">Run four-setting CHSH</button></div>
+          <div id="pairMeasurement" class="resultBox" aria-live="polite"></div><div id="pairChshResult" class="resultBox" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="grid2 lab-grid">
+        <div class="card"><h3 data-i18n="entanglement.lattice">3 · Node lifecycle simulator</h3><p class="note" data-i18n="entanglement.latticeNote">Connect records, select exactly two ready nodes, and create a simulated pair. A Boolean pair record never establishes physical entanglement.</p><div id="qeNodeGrid" class="qeNodeGrid"></div><div class="btnrow"><button id="qeConnectBtn" class="secondary" type="button" data-i18n="entanglement.connect">Connect 11 nodes</button><button id="qePairBtn" class="secondary" type="button" data-i18n="entanglement.pair">Write simulated pair</button><button id="qeFaultBtn" class="secondary" type="button" data-i18n="entanglement.fault">Quarantine selected</button><button id="qeResetBtn" class="secondary" type="button" data-i18n="entanglement.resetLattice">Reset lattice</button></div><div id="qeLatticeResult" class="resultBox" aria-live="polite"></div></div>
+        <div class="card"><h3 data-i18n="entanglement.evidence">4 · Evidence gate &amp; hash chain</h3>
+          <label for="evidencePayload" data-i18n="entanglement.payload">Record payload</label><textarea id="evidencePayload" rows="3">simulated two-qubit measurement; not a physical sensor capture</textarea>
+          <label for="evidenceHash" data-i18n="entanglement.digest">Payload SHA-256</label><input id="evidenceHash" type="text" inputmode="text" autocomplete="off" spellcheck="false">
+          <div class="row2"><div><label for="evidenceCapture" data-i18n="entanglement.capture">Capture source</label><select id="evidenceCapture"><option value="simulated_data" data-i18n="entanglement.simulated">Simulated data</option><option value="physically_sampled" data-i18n="entanglement.physicalSource">Physically sampled</option></select></div><div><label for="evidenceRate" data-i18n="entanglement.rate">Delivered rate (Hz)</label><input id="evidenceRate" type="number" min="0" step="any" value="100"></div></div>
+          <div class="row2"><div><label for="evidenceDuration" data-i18n="entanglement.duration">Duration (s)</label><input id="evidenceDuration" type="number" min="0" step="any" value="200"></div><div><label for="evidenceCalibration" data-i18n="entanglement.calibration">Calibration</label><select id="evidenceCalibration"><option value="factory_uncalibrated" data-i18n="entanglement.factory">Factory uncalibrated</option><option value="external_certified" data-i18n="entanglement.certified">External certified</option></select></div></div>
+          <div class="row2"><div><label for="evidenceExpiry" data-i18n="entanglement.expiry">Certificate expiry</label><input id="evidenceExpiry" type="date"></div><div><label for="evidenceDrift" data-i18n="entanglement.drift">Drift acknowledgement</label><input id="evidenceDrift" type="text"></div></div>
+          <label for="evidenceReference" data-i18n="entanglement.reference">Reference comparison / uncertainty</label><textarea id="evidenceReference" rows="2"></textarea>
+          <label class="checkLabel"><input id="evidencePhysical" type="checkbox"><span data-i18n="entanglement.physical">Operator asserts physical capture</span></label>
+          <label class="checkLabel"><input id="evidenceValidator" type="checkbox"><span data-i18n="entanglement.validated">Named independent validation supplied</span></label>
+          <label for="evidenceValidatorName" data-i18n="entanglement.validator">Validator name</label><input id="evidenceValidatorName" type="text" value="">
+          <div class="btnrow"><button id="evidenceHashBtn" class="secondary" type="button" data-i18n="entanglement.hashPayload">Hash payload</button><button id="evidenceAppendBtn" class="secondary" type="button" data-i18n="entanglement.append">Evaluate &amp; append record</button><button id="evidenceVerifyBtn" class="secondary" type="button" data-i18n="entanglement.verify">Verify chain</button></div>
+          <div id="evidenceCriteria" class="evidenceCriteria" aria-live="polite"></div>
+          <div id="evidenceResult" class="resultBox" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="card lab-grid"><h3 data-i18n="entanglement.export">5 · Export simulation records</h3><div class="btnrow"><button id="entanglementExportBtn" class="secondary" type="button" data-i18n="entanglement.exportZip">Download audit ZIP</button></div><p id="entanglementExportStatus" class="note" aria-live="polite"></p></div>
+    </section>
+
+    <section id="panel-opposite" class="panel" aria-labelledby="oppositeHeading" hidden="">
+      <div class="page-head"><div><h2 id="oppositeHeading" data-i18n="opposite.heading">Opposite-reality validation engine</h2><p data-i18n="opposite.desc">Independent SI baselines, immutable counterfactual constants, unitary wave propagation, sanity tests, and divergence exports.</p></div></div>
+      <div class="auditNotice"><strong data-i18n="opposite.auditTitle">Counterfactual—not a new physical reality</strong><span data-i18n="opposite.auditText">Negative c is only a sign change without a revised causal model. Raw 1/h has incompatible units and is rejected as a direct Schrödinger substitution. The hbar scale below is a separate dimensionless numerical experiment. Node records and complemented tunnelling probabilities are not physical discoveries.</span></div>
+      <div class="grid2">
+        <div class="card"><h3 data-i18n="opposite.gravity">1 · Two-body radial gravity</h3><p class="note" data-i18n="opposite.gravityNote">For separation x from fixed central mass M: a = −GMm/(x²+ε²)m_eff. Positive G moves inward; negative G outward. Semi-implicit Euler, singularity guard, independent source/test masses.</p>
+          <div class="row3"><div><label for="oppCentralMass" data-i18n="opposite.centralMass">Central mass M</label><input id="oppCentralMass" type="number" min="0.000001" step="any" value="1000000000000"></div><div><label for="oppTestMass" data-i18n="opposite.testMass">Test mass m</label><input id="oppTestMass" type="number" min="0.000001" step="any" value="1"></div><div><label for="oppX0" data-i18n="opposite.initialX">Initial separation x₀</label><input id="oppX0" type="number" min="0.000001" step="any" value="10"></div></div>
+          <div class="row3"><div><label for="oppV0" data-i18n="opposite.initialV">Initial velocity v₀</label><input id="oppV0" type="number" step="any" value="0"></div><div><label for="oppDt" data-i18n="opposite.dt">Time step dt</label><input id="oppDt" type="number" min="0.000001" step="any" value="0.001"></div><div><label for="oppSteps" data-i18n="opposite.steps">Steps</label><input id="oppSteps" type="number" min="1" max="200000" step="1" value="1000"></div></div>
+          <div class="row3"><div><label for="oppSoftening" data-i18n="opposite.softening">Softening ε</label><input id="oppSoftening" type="number" min="0" step="any" value="0.01"></div><div><label for="oppMassRule" data-i18n="opposite.massRule">Toy mass rule</label><select id="oppMassRule"><option value="none" data-i18n="opposite.constantMass">Constant inertial mass</option><option value="linear-decrease" data-i18n="opposite.decreasingMass">Linear decrease (toy)</option></select></div><div><label for="oppSpeedScale" data-i18n="opposite.speedScale">Toy speed scale</label><input id="oppSpeedScale" type="number" min="0.000001" step="any" value="1000"></div></div>
+          <canvas id="oppGravityCanvas" class="lab-canvas" width="720" height="300" aria-label="Baseline and counterfactual gravity trajectories" data-i18n-aria-label="opposite.gravityPlot"></canvas>
+        </div>
+        <div class="card"><h3 data-i18n="opposite.wave">2 · Complex Schrödinger counterfactual</h3><p class="note" data-i18n="opposite.waveNote">m=1 with dimensionless hbarScale. Evolution scales linearly with hbarScale; physical kinetic energy scales quadratically. Complex Crank–Nicolson preserves norm and energy up to roundoff; this replaces the pasted real diffusion update.</p>
+          <div class="row3"><div><label for="oppGrid" data-i18n="opposite.grid">Odd grid points</label><input id="oppGrid" type="number" min="33" max="401" step="2" value="121"></div><div><label for="oppDuration" data-i18n="opposite.duration">Duration</label><input id="oppDuration" type="number" min="0.001" step="any" value="0.5"></div><div><label for="oppWaveSteps" data-i18n="opposite.steps">Steps</label><input id="oppWaveSteps" type="number" min="1" max="400" step="1" value="40"></div></div>
+          <div class="row3"><div><label for="oppPacketX" data-i18n="opposite.packetX">Packet centre x₀</label><input id="oppPacketX" type="number" step="any" value="0"></div><div><label for="oppMomentum" data-i18n="opposite.momentum">Momentum p₀</label><input id="oppMomentum" type="number" step="any" value="1"></div><div><label for="oppSigma" data-i18n="opposite.sigma">Packet width σ</label><input id="oppSigma" type="number" min="0.01" step="any" value="1"></div></div>
+          <label for="oppHbarScale" data-i18n="opposite.hbarScale">Dimensionless hbar scale</label><input id="oppHbarScale" type="number" min="0.01" max="10" step="any" value="2">
+          <canvas id="oppWaveCanvas" class="lab-canvas" width="720" height="300" aria-label="Baseline and counterfactual wavepacket widths" data-i18n-aria-label="opposite.wavePlot"></canvas>
+        </div>
+      </div>
+      <div class="grid2 lab-grid">
+        <div class="card"><h3 data-i18n="opposite.barrier">3 · Explicit rule-flip cross-check</h3><p class="note" data-i18n="opposite.barrierNote">The counterfactual toggles T to 1−T as requested. This is an independent rule-complement model, not a solution of the Schrödinger equation and not evidence that tunnelling works that way physically.</p>
+          <div class="row3"><div><label for="oppBarrierHeight" data-i18n="opposite.barrierHeight">Barrier V₀</label><input id="oppBarrierHeight" type="number" min="0" step="any" value="5"></div><div><label for="oppBarrierWidth" data-i18n="opposite.barrierWidth">Width w</label><input id="oppBarrierWidth" type="number" min="0.0001" step="any" value="1"></div><div><label for="oppBarrierEnergy" data-i18n="opposite.barrierEnergy">Energy E</label><input id="oppBarrierEnergy" type="number" min="0.0001" step="any" value="2"></div></div>
+          <div id="oppBarrierResult" class="resultBox" aria-live="polite"></div>
+        </div>
+        <div class="card"><h3 data-i18n="opposite.run">4 · Run independent validation</h3><p class="note" data-i18n="opposite.runNote">Both models receive the same initial conditions and separate frozen constant sets. Divergence demonstrates model sensitivity; agreement alone never validates a theory.</p><button id="oppRunBtn" class="primary" type="button" data-i18n="opposite.runBtn">Run baseline &amp; counterfactual</button><div id="oppResult" class="resultBox" aria-live="polite"></div></div>
+      </div>
+      <div class="card lab-grid"><h3 data-i18n="opposite.divergence">5 · Divergence ledger</h3><div id="oppDivergenceTable" class="tableWrap"></div><div class="btnrow"><button id="oppExportBtn" class="secondary" type="button" data-i18n="opposite.export">Download CSV &amp; audit JSON</button></div><p id="oppExportStatus" class="note" aria-live="polite"></p></div>
+    </section>
+
+    <section id="panel-code" class="panel" aria-labelledby="codeHeading" hidden="">
+      <div class="page-head"><div><h2 id="codeHeading" data-i18n="code.heading">Complete Python project</h2><p data-i18n="code.desc">Browse every project file, copy it, or download it. Install with pip install -e . and run pytest.</p></div></div>
+      <div class="card"><div class="codeLayout"><div id="fileTree" class="fileTree" role="listbox" aria-label="Project files" data-i18n-aria-label="code.files"></div><div class="codePane"><div class="codeHead"><strong id="codeFileName">README.md</strong><div class="btnrow"><button id="copyCodeBtn" type="button" class="secondary small" data-i18n="code.copy">Copy file</button><button id="downloadCodeBtn" type="button" class="secondary small" data-i18n="code.download">Download</button><button id="downloadProjectBtn" type="button" class="secondary small" data-i18n="code.downloadProject">Download project ZIP</button></div></div><pre id="codeView" tabindex="0"></pre><p id="copyMsg" class="note" aria-live="polite"></p></div></div></div>
+    </section>
+
+    <section id="panel-tests" class="panel" aria-labelledby="testsHeading" hidden="">
+      <div class="page-head"><div><h2 id="testsHeading" data-i18n="tests.heading">Unit tests — live in your browser</h2><p data-i18n="tests.desc">Run the solver, calibration, noise, complex momentum, and boundary checks against known physics.</p></div></div>
+      <div class="card"><button id="runTestsBtn" class="primary compact" type="button" data-i18n="tests.run">Run all tests</button><p id="testsEmpty" class="note">No tests run yet.</p><div id="testResults" class="testResults" aria-live="polite"></div></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden=""></div>
+  <script type="module" src="bootstrap.js"></script>
+
+
+</body></html>

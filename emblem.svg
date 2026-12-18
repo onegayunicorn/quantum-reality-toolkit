@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">onegayunicorn Omega emblem</title>
+  <desc id="desc">A gold Omega inside teal orbital rings on a deep navy square.</desc>
+  <rect width="128" height="128" rx="24" fill="#081422"/>
+  <circle cx="64" cy="64" r="45" fill="none" stroke="#38d6c4" stroke-width="3"/>
+  <ellipse cx="64" cy="64" rx="55" ry="21" fill="none" stroke="#38d6c4" stroke-width="3" transform="rotate(-28 64 64)"/>
+  <ellipse cx="64" cy="64" rx="55" ry="21" fill="none" stroke="#f2b84b" stroke-width="2" transform="rotate(32 64 64)"/>
+  <path d="M45 39c-9 0-16 7-16 16 0 12 9 15 9 25h12c0-8-5-11-5-18 0-5 3-8 8-8s8 3 8 8c0 7-5 10-5 18h12c0-10 9-13 9-25 0-9-7-16-16-16-6 0-11 3-14 8-3-5-8-8-14-8h12z" fill="#f2b84b"/>
+  <path d="M64 13l5 12-5 8-5-8z" fill="#e8f0f7"/>
+  <circle cx="64" cy="64" r="5" fill="#38d6c4"/>
+</svg>

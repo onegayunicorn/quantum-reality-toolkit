@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Download, brand, sync, and publish the Quantum Reality Toolkit by onegayunicorn.">
+  <title>Publish · Quantum Reality Toolkit</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="publish.css">
+</head>
+<body>
+  <header class="header publish-header">
+    <div class="header-left">
+      <div class="header-logo" role="img" aria-label="onegayunicorn Omega emblem">
+        <svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><rect width="64" height="64" rx="12" fill="#081422"/><circle cx="32" cy="32" r="22" stroke="#38d6c4" stroke-width="1.5"/><ellipse cx="32" cy="32" rx="28" ry="10" stroke="#38d6c4" stroke-width="1.5" transform="rotate(-28 32 32)"/><ellipse cx="32" cy="32" rx="28" ry="10" stroke="#f2b84b" stroke-width="1.2" transform="rotate(32 32 32)"/><path d="M23 20c-5 0-8 4-8 8 0 6 5 8 5 13h6c0-4-3-6-3-10 0-3 2-5 5-5s5 2 5 5c0 4-3 6-3 10h6c0-5 5-7 5-13 0-4-3-8-8-8-3 0-6 2-7 4-1-2-4-4-7-4h4z" fill="#f2b84b"/><circle cx="32" cy="32" r="2.5" fill="#38d6c4"/></svg>
+      </div>
+      <div class="header-title">
+        <h1 data-i18n="app.title">Quantum Reality Toolkit</h1>
+        <p data-i18n="publish.header">Download · Sync · GitHub Pages</p>
+      </div>
+    </div>
+    <a class="publish-back" href="index.html" data-i18n="publish.back">← Back to toolkit</a>
+  </header>
+
+  <main class="publish-main">
+    <section class="publish-hero" aria-labelledby="publishTitle">
+      <div id="brandPreview" class="publish-emblem" role="img" aria-label="Selected onegayunicorn emblem"></div>
+      <div>
+        <h1 id="publishTitle" data-i18n="publish.title">Publish your reality toolkit</h1>
+        <p data-i18n="publish.desc">Package the complete browser app, apply your emblem and tag, sync the repository, and launch the GitHub Pages site.</p>
+        <span id="brandTag" class="publish-tag">onegayunicorn · Ω-TJP-Ω1</span>
+      </div>
+    </section>
+
+    <div class="publish-grid">
+      <section class="card publish-card" aria-labelledby="brandHeading">
+        <h2 id="brandHeading" data-i18n="publish.brand">1 · Your emblem and tag</h2>
+        <p data-i18n="publish.brandDesc">The default Ω emblem is included. Optionally choose your own safe SVG; scripts and external references are removed.</p>
+        <label for="tagInput" data-i18n="publish.tag">Creator tag</label>
+        <input id="tagInput" type="text" value="onegayunicorn · Ω-TJP-Ω1" maxlength="40" autocomplete="off" data-i18n-aria-label="publish.tag">
+        <label for="emblemInput" data-i18n="publish.emblem">Custom emblem (SVG, optional)</label>
+        <input id="emblemInput" type="file" accept="image/svg+xml,.svg" data-i18n-aria-label="publish.emblem">
+        <div class="publish-actions">
+          <button id="downloadAppBtn" class="publish-primary" type="button" data-i18n="publish.download">Download complete app ZIP</button>
+          <button id="resetBrandBtn" class="publish-secondary" type="button" data-i18n="publish.resetBrand">Reset emblem</button>
+        </div>
+        <progress id="downloadProgress" class="publish-progress" max="1" value="0" hidden></progress>
+        <p id="downloadStatus" class="publish-status" role="status" aria-live="polite" data-i18n="publish.ready">Ready. The ZIP includes the app, modules, locales, emblem, and Pages instructions.</p>
+      </section>
+
+      <section class="card publish-card" aria-labelledby="syncHeading">
+        <h2 id="syncHeading" data-i18n="publish.sync">2 · Sync files and folders</h2>
+        <p class="publish-repo">https://github.com/onegayunicorn/quantum-reality-toolkit.git</p>
+        <p class="publish-note" data-i18n="publish.tokenNote">Use a fine-grained personal access token with Contents read/write for this repository. It is used only in memory and is never saved or included in exports.</p>
+        <label for="githubToken" data-i18n="publish.token">GitHub token</label>
+        <input id="githubToken" type="password" autocomplete="off" spellcheck="false" data-i18n-placeholder="publish.tokenPlaceholder" placeholder="github_pat_…" data-i18n-aria-label="publish.token">
+        <label for="branchInput" data-i18n="publish.branch">Branch</label>
+        <input id="branchInput" type="text" value="main" autocomplete="off" data-i18n-aria-label="publish.branch">
+        <label for="commitInput" data-i18n="publish.commit">Commit message</label>
+        <input id="commitInput" type="text" value="Publish Quantum Reality Toolkit by onegayunicorn" maxlength="200" data-i18n-aria-label="publish.commit">
+        <div class="publish-actions">
+          <button id="syncBtn" class="publish-primary" type="button" data-i18n="publish.syncBtn">Sync to GitHub</button>
+        </div>
+        <progress id="syncProgress" class="publish-progress" max="1" value="0" hidden></progress>
+        <p id="syncStatus" class="publish-status" role="status" aria-live="polite" data-i18n="publish.syncReady">Sync updates or adds these app files. Existing unrelated remote files are preserved.</p>
+      </section>
+
+      <section class="card publish-card" aria-labelledby="pagesHeading">
+        <h2 id="pagesHeading" data-i18n="publish.pages">3 · Host on GitHub Pages</h2>
+        <p data-i18n="publish.pagesDesc">Enable Pages from the selected branch and repository root, or check its current configuration. Enabling requires Pages administration permission; deployment can take several minutes.</p>
+        <div class="publish-actions">
+          <button id="pagesBtn" class="publish-secondary" type="button" data-i18n="publish.pagesBtn">Enable / check Pages</button>
+          <a id="repoLink" class="publish-link" href="https://github.com/onegayunicorn/quantum-reality-toolkit" target="_blank" rel="noopener noreferrer" data-i18n="publish.repoSettings">Open repository</a>
+        </div>
+        <ol class="publish-steps">
+          <li data-i18n="publish.step1">Sync the app first.</li>
+          <li data-i18n="publish.step2">If needed, open Settings → Pages and choose Deploy from a branch → main → /(root).</li>
+          <li data-i18n="publish.step3">Wait for the Pages build, then launch the public URL.</li>
+        </ol>
+        <p id="pagesStatus" class="publish-status" role="status" aria-live="polite" data-i18n="publish.pagesReady">Pages has not been checked in this session.</p>
+      </section>
+
+      <section class="card publish-card" aria-labelledby="launchHeading">
+        <h2 id="launchHeading" data-i18n="publish.launch">4 · Launch the published app</h2>
+        <p data-i18n="publish.launchDesc">This opens the expected GitHub Pages address in a new tab. If it shows 404, sync and enable Pages first, then wait for deployment.</p>
+        <p id="pagesUrl" class="publish-repo">https://onegayunicorn.github.io/quantum-reality-toolkit/</p>
+        <div class="publish-actions">
+          <a id="launchBtn" class="publish-primary" href="https://onegayunicorn.github.io/quantum-reality-toolkit/" target="_blank" rel="noopener noreferrer" data-i18n="publish.launchBtn">Launch from GitHub Pages ↗</a>
+          <a class="publish-secondary" href="index.html" data-i18n="publish.previewLocal">Preview this copy</a>
+        </div>
+        <p class="publish-note" data-i18n="publish.standaloneNote">The exported site loads its English catalog directly and does not require the miniapp preview service. Sensor access and GitHub sync depend on browser permissions and hosting.</p>
+      </section>
+    </div>
+  </main>
+  <footer class="publish-footer"><span data-i18n="publish.footer">Built and published by</span> <strong>onegayunicorn · Ω-TJP-Ω1</strong></footer>
+  <script type="module" src="publish.js"></script>
+</body>
+</html>

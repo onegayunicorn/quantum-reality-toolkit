@@ -1,0 +1,58 @@
+import { WORKSPACE_FILES, OWNER, REPO, PAGES_URL, cleanTag, sanitizeEmblem, buildPublishFiles, createPublishZip, syncToGitHub } from './publisher.js';
+import { translate } from './standaloneI18n.js';
+
+const t = (key, values) => window.miniappI18n?.t(key, values) ?? key;
+
+export async function runPublisherChecks() {
+  const results = [];
+  const run = async (name, callback) => {
+    try { results.push(await callback()); }
+    catch (error) { results.push({ name, pass: false, detail: String(error) }); }
+  };
+  await run('test_publisher_manifest', () => {
+    const unique = new Set(WORKSPACE_FILES);
+    const required = ['index.html', 'main.js', 'styles.css', 'locales/en.json', 'emblem.svg', 'publish.html', 'publish.js', 'publisher.js'];
+    const pass = unique.size === WORKSPACE_FILES.length && required.every(path => unique.has(path)) && WORKSPACE_FILES.every(path => !path.startsWith('_miniapp/') && !path.includes('miniapp.i18n.json'));
+    return { name: 'test_publisher_manifest', pass, detail: t('tests.publisherManifest', { count: WORKSPACE_FILES.length }) };
+  });
+  await run('test_publisher_sources_fetch', async () => {
+    const responses = await Promise.all(WORKSPACE_FILES.map(path => fetch(new URL(`./${path}`, import.meta.url))));
+    const missing = responses.map((response, index) => ({ response, path: WORKSPACE_FILES[index] })).filter(item => !item.response.ok).map(item => item.path);
+    return { name: 'test_publisher_sources_fetch', pass: missing.length === 0, detail: t('tests.publisherSourcesFetch', { count: responses.length - missing.length, missing: missing.join(', ') || '—' }) };
+  });
+  await run('test_publisher_brand', () => {
+    const emblem = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>alert(1)</script><circle onclick="alert(1)" cx="5" cy="5" r="4"/></svg>';
+    let rejected = false;
+    try { sanitizeEmblem(emblem); } catch { rejected = true; }
+    const safe = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>';
+    const files = buildPublishFiles({ 'index.html': '<html></html>' }, safe, 'onegayunicorn · Ω-TJP-Ω1');
+    const brand = JSON.parse(files['brand.json']);
+    const pass = rejected && brand.owner === OWNER && brand.repository === REPO && brand.pages === PAGES_URL && files['.nojekyll'] === '' && files['README.md'].includes('onegayunicorn');
+    return { name: 'test_publisher_brand', pass, detail: t('tests.publisherBrand') };
+  });
+  await run('test_publisher_tag_guards', () => {
+    let rejected = 0;
+    for (const value of ['', 'x'.repeat(41)]) {
+      try { cleanTag(value); } catch { rejected += 1; }
+    }
+    return { name: 'test_publisher_tag_guards', pass: rejected === 2 && cleanTag(' Ω-TJP-Ω1 ') === 'Ω-TJP-Ω1', detail: t('tests.publisherTags', { rejected }) };
+  });
+  await run('test_publisher_zip', async () => {
+    const blob = createPublishZip({ 'folder/test.txt': 'hello' });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    const pass = blob.type === 'application/zip' && view.getUint32(0, true) === 0x04034b50 && view.getUint32(bytes.length - 22, true) === 0x06054b50;
+    return { name: 'test_publisher_zip', pass, detail: t('tests.publisherZip', { bytes: bytes.length }) };
+  });
+  await run('test_publisher_sync_guard', async () => {
+    let rejected = false;
+    try { await syncToGitHub({ token: '', branch: 'main', message: 'test', files: { 'a.txt': 'a' } }); }
+    catch { rejected = true; }
+    return { name: 'test_publisher_sync_guard', pass: rejected, detail: t('tests.publisherSyncGuard') };
+  });
+  await run('test_standalone_translation', () => {
+    const catalog = { app: { title: 'Toolkit {name}' } };
+    return { name: 'test_standalone_translation', pass: translate(catalog, 'app.title', { name: 'Ω' }) === 'Toolkit Ω' && translate(catalog, 'missing.key') === 'missing.key', detail: t('tests.standaloneTranslation') };
+  });
+  return results;
+}
