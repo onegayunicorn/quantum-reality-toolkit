@@ -1,5 +1,7 @@
 import { initStandaloneI18n } from './standaloneI18n.js';
 import { downloadBlob } from './projectExport.js';
+import { renderEmblemIcons } from './pwaExport.js';
+import { initInstallCard } from './installPrompt.js';
 import {
   REPO_URL, MAIN_APP_URL, WORKSPACE_FILES, loadWorkspaceFiles, sanitizeEmblem,
   buildPublishFiles, createPublishZip, syncToGitHub, enableGithubPages
@@ -43,12 +45,23 @@ async function selectedEmblem() {
   return sanitizeEmblem(await file.text());
 }
 
+async function renderInstallIcons(emblem) {
+  try {
+    return await renderEmblemIcons(emblem);
+  } catch (error) {
+    // Publishing continues without install files if the emblem cannot be drawn.
+    console.warn('App icons could not be rendered; install files are skipped', error);
+    return null;
+  }
+}
+
 async function prepareFiles(onProgress) {
   const currentSignature = signature();
   if (preparedFiles && preparedSignature === currentSignature) return preparedFiles;
   const workspace = await loadWorkspaceFiles(onProgress);
   const emblem = await selectedEmblem();
-  preparedFiles = buildPublishFiles(workspace, emblem, $('tagInput').value);
+  const icons = await renderInstallIcons(emblem);
+  preparedFiles = buildPublishFiles(workspace, emblem, $('tagInput').value, { icons });
   preparedSignature = currentSignature;
   return preparedFiles;
 }
@@ -165,6 +178,7 @@ async function init() {
     $('syncBtn').addEventListener('click', syncFiles);
     $('pagesBtn').addEventListener('click', pagesHost);
     $('resetBrandBtn').addEventListener('click', resetBrand);
+    initInstallCard({ button: $('installBtn'), status: $('installStatus') });
     $('emblemInput').addEventListener('change', previewEmblem);
     $('tagInput').addEventListener('input', () => {
       $('brandTag').textContent = $('tagInput').value || 'onegayunicorn';

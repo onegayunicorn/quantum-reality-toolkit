@@ -7,6 +7,22 @@
   <title>Publish · Quantum Reality Toolkit</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="publish.css">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#081422">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Quantum Toolkit">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('sw.js').catch(function (error) {
+          console.warn('Offline support could not be enabled', error);
+        });
+      });
+    }
+  </script>
 </head>
 <body>
   <header class="header publish-header">
@@ -87,7 +103,9 @@
         <div class="publish-actions">
           <a id="launchBtn" class="publish-primary" href="https://onegayunicorn.github.io/quantum-reality-toolkit/index.html" target="_blank" rel="noopener noreferrer" data-i18n="publish.launchBtn">Launch main index.html from Pages ↗</a>
           <a class="publish-secondary" href="index.html" data-i18n="publish.previewLocal">Preview this copy</a>
+          <button id="installBtn" class="publish-secondary" type="button" hidden data-i18n="publish.installBtn">Install app</button>
         </div>
+        <p id="installStatus" class="publish-status" role="status" aria-live="polite"></p>
         <p class="publish-note" data-i18n="publish.standaloneNote">The exported site loads its English catalog directly and does not require the miniapp preview service. Sensor access and GitHub sync depend on browser permissions and hosting.</p>
       </section>
     </div>

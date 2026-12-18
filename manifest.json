@@ -1,0 +1,25 @@
+{
+  "name": "Quantum Reality Toolkit",
+  "short_name": "Quantum Toolkit",
+  "description": "A local-first reality-model workbench that separates computation, simulation, hypothesis, and evidence.",
+  "lang": "en",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#081422",
+  "theme_color": "#081422",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -28,7 +28,7 @@ export function createProjectZip(files) {
   const now = dosTime(new Date());
   for (const [name, content] of Object.entries(files)) {
     const nameBytes = encoder.encode(name);
-    const data = encoder.encode(content);
+    const data = typeof content === 'string' ? encoder.encode(content) : content;
     const checksum = crc32(data);
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);

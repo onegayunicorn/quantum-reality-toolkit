@@ -1,6 +1,7 @@
 import { WORKSPACE_FILES, OWNER, REPO, PAGES_URL, MAIN_APP_URL, cleanTag, sanitizeEmblem, buildPublishFiles, createPublishZip, syncToGitHub, stripPlatformMarkup } from './publisher.js';
 import { translate } from './standaloneI18n.js';
 import { PUBLISH_HOST_ASSETS, publisherAssetsExpected } from './publishAvailability.js';
+import { pngSize, renderEmblemIcons } from './pwaExport.js';
 
 const t = (key, values) => window.miniappI18n?.t(key, values) ?? key;
 
@@ -105,6 +106,49 @@ export async function runPublisherChecks() {
       checks['solver.js'].includes('psi.re.length !== N') && checks['advancedChecks.js'].includes('test_tdse_split_frame_observables');
     const pass = entryOk && wiringOk && ledgerOk && receiptOk && freezeOk && elementOk;
     return { name: 'test_skeleton_studio_audit', pass, detail: t('tests.skeletonAudit') };
+  });
+  await run('test_pwa_export_contract', () => {
+    const headerOnlyPng = size => {
+      const bytes = new Uint8Array(33);
+      bytes.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+      const view = new DataView(bytes.buffer);
+      view.setUint32(16, size);
+      view.setUint32(20, size);
+      return bytes;
+    };
+    const safe = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>';
+    const page = '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>App</title></head><body><main>App</main></body></html>';
+    const icons = { 'icons/icon-192.png': headerOnlyPng(192), 'icons/icon-512.png': headerOnlyPng(512) };
+    const files = buildPublishFiles({ 'index.html': page, 'main.js': 'export {};' }, safe, 'onegayunicorn · Ω-TJP-Ω1', { icons });
+    const manifest = JSON.parse(files['manifest.json']);
+    const worker = files['sw.js'];
+    const precache = JSON.parse(worker.match(/PRECACHE_URLS = (\[.*?\]);/)[1]);
+    const iconsOk = manifest.icons.length === 2 && manifest.icons.every(icon => pngSize(files[icon.src])?.width === Number(icon.sizes.split('x')[0]));
+    const indexOk = files['index.html'].includes('rel="manifest" href="manifest.json"') && files['index.html'].includes("navigator.serviceWorker.register('sw.js')") && files['index.html'].includes('rel="apple-touch-icon"') && !files['index.html'].includes('_miniapp');
+    const workerOk = worker.includes("addEventListener('fetch'") && /CACHE_NAME = "qrt-pages-1\.3\.0-[0-9a-f]{8}"/.test(worker) && precache.includes('./index.html') && precache.includes('./icons/icon-192.png') && precache.includes('./manifest.json');
+    const pass = manifest.start_url === './index.html' && manifest.scope === './' && manifest.display === 'standalone' && iconsOk && indexOk && workerOk;
+    return { name: 'test_pwa_export_contract', pass, detail: t('tests.pwaContract', { start: manifest.start_url, icons: manifest.icons.length, precache: precache.length }) };
+  });
+  await run('test_pwa_icon_render', async () => {
+    const response = await fetch(new URL('./emblem.svg', import.meta.url));
+    if (!response.ok) throw new Error(`emblem.svg returned ${response.status}`);
+    const icons = await renderEmblemIcons(sanitizeEmblem(await response.text()));
+    const sizes = [192, 512].map(size => pngSize(icons[`icons/icon-${size}.png`])?.width ?? 0);
+    return { name: 'test_pwa_icon_render', pass: sizes[0] === 192 && sizes[1] === 512, detail: t('tests.pwaIcons', { sizes: sizes.join(' and ') }) };
+  });
+  await run('test_pwa_live_assets', async () => {
+    if (!location.hostname.endsWith('.github.io')) {
+      return { name: 'test_pwa_live_assets', pass: true, detail: t('tests.pwaNotApplicable') };
+    }
+    const paths = ['manifest.json', 'sw.js', 'icons/icon-192.png', 'icons/icon-512.png'];
+    const responses = await Promise.all(paths.map(path => fetch(new URL(`./${path}`, import.meta.url))));
+    const missing = paths.filter((path, index) => !responses[index].ok);
+    if (missing.length) return { name: 'test_pwa_live_assets', pass: false, detail: t('tests.pwaLiveMissing', { missing: missing.join(', ') }) };
+    const manifest = await responses[0].json();
+    const worker = await responses[1].text();
+    const indexHtml = await (await fetch(new URL('./index.html', import.meta.url))).text();
+    const pass = manifest.display === 'standalone' && manifest.start_url === './index.html' && manifest.icons?.length === 2 && worker.includes("addEventListener('fetch'") && indexHtml.includes('rel="manifest"');
+    return { name: 'test_pwa_live_assets', pass, detail: t('tests.pwaLive', { icons: 2 }) };
   });
   return results;
 }

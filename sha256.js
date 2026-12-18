@@ -54,7 +54,7 @@ export function integrityCatalog(files, metadata = {}) {
   return {
     format: 'qrt-integrity-v1', created: new Date().toISOString(), algorithm: 'SHA-256', ...metadata,
     files: Object.entries(files).filter(([name]) => name !== 'catalog.json').map(([path, content]) => ({
-      path, bytes: encoder.encode(content).length, sha256: sha256(content)
+      path, bytes: typeof content === 'string' ? encoder.encode(content).length : content.length, sha256: sha256(content)
     }))
   };
 }
