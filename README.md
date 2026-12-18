@@ -6,7 +6,7 @@ A local-first reality-model workbench that separates computation, simulation, hy
 
 ## What this is
 
-The toolkit provides quantum solvers, calibration, control labs, entanglement checks, counterfactual validation, a shared evidence ledger, tests, and reproducible exports. A recorded result is explicitly typed: computation, simulation, hypothesis, or evidence. Hashes prove record integrity, not physical truth.
+The toolkit provides quantum solvers, calibration, control labs, entanglement checks, counterfactual validation, a shared evidence ledger, tests, and reproducible exports. The Alchemy panel also maps all 118 chemical elements to orbital-specific Slater screening estimates and hydrogenic transition calculations in JavaScript. These are educational approximations for multi-electron atoms, not measured spectra or a quantum-chemistry/DFT engine. Classical-element and Tria Prima mappings are separate user-selected hypotheses, never physical conclusions derived from quantum outputs. A recorded result is explicitly typed: computation, simulation, hypothesis, or evidence. Hashes prove record integrity, not physical truth.
 
 ## Run locally
 

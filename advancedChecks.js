@@ -2,7 +2,10 @@ import { rectangularBarrier, analyticTransmission, resonanceEnergies, barrierWav
 import { normalizeQubit, blochVector, measurementProbabilities, rotateQubit, sampleQubit } from './quantumComputing.js';
 import { sensorResponse } from './sensorLab.js';
 import { seededVectorField } from './fieldLab.js';
-import { solveSchrodinger } from './solver.js';
+import { solveSchrodinger, observables } from './solver.js';
+import { simulateEvolution } from './dynamics.js';
+import { describeSpecies } from './quantumElements.js';
+import { mapElementToAlchemy } from './alchemyElementBridge.js';
 import { welchSpectrum } from './sensorAnalysis.js';
 import { sha256 } from './sha256.js';
 
@@ -12,8 +15,12 @@ const c = (re = 0, im = 0) => ({ re, im });
 export function runAdvancedChecks() {
   const results = [];
   const run = (name, callback) => {
-    try { results.push(callback()); }
-    catch (error) { results.push({ name, pass: false, detail: String(error) }); }
+    try {
+      const result = callback();
+      if (result && typeof result.then === 'function') {
+        results.push(result.catch(error => ({ name, pass: false, detail: String(error) })));
+      } else results.push(result);
+    } catch (error) { results.push({ name, pass: false, detail: String(error) }); }
   };
   run('test_tunnelling_flux', () => {
     const cases = [{ height: 5, width: 1, energy: 2 }, { height: 5, width: 1, energy: 8 }, { height: 10, width: 2, energy: 12 }];
@@ -85,6 +92,34 @@ export function runAdvancedChecks() {
     const pass = empty === 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' &&
       abc === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
     return { name: 'test_sha256', pass, detail: `empty=${empty.slice(0, 12)}… abc=${abc.slice(0, 12)}…` };
+  });
+  run('test_tdse_split_frame_observables', async () => {
+    const solution = solveSchrodinger('harmonic', { L: 2, omega: 1, V0: 5, a: .5 }, 200, 1);
+    const evolved = await simulateEvolution(solution, { initial: 'packet', x0: -1, p0: 2, sigma: .3, duration: .2, steps: 4 });
+    const splitNorms = evolved.frames.map(frame => observables(solution.x, frame, solution.dx).norm);
+    const first = evolved.frames[0];
+    const split = observables(solution.x, first, solution.dx);
+    const perPoint = observables(solution.x, Array.from(solution.x, (_, index) => ({ re: first.re[index], im: first.im[index] })), solution.dx);
+    const sameObservables = ['ex', 'ep', 'dx', 'dp', 'norm'].every(key => Math.abs(split[key] - perPoint[key]) < 1e-12);
+    const pass = evolved.frames.length === 5 && sameObservables && splitNorms.every(norm => Math.abs(norm - 1) < 1e-8) && Math.abs(split.ep - 2) < .02;
+    return { name, pass, detail: t('tests.tdseSplitFrame', { frames: evolved.frames.length, drift: evolved.maxNormDrift.toExponential(2), momentum: split.ep.toFixed(5) }) };
+  });
+  run('test_explicit_ion_configuration', () => {
+    const lanthanum = describeSpecies('La', 1, '6s', '[Xe] 6s2');
+    let rejected = false;
+    try { describeSpecies('La', 1, '6s', '[Xe] 5d1 6s2'); } catch { rejected = true; }
+    const pass = lanthanum.configuration.endsWith('6s2') && lanthanum.configurationSource === 'explicit user-supplied configuration' && rejected;
+    return { name, pass, detail: t('tests.explicitIon', { configuration: lanthanum.configuration, rejected }) };
+  });
+  run('test_alchemy_element_bridge', () => {
+    const pending = mapElementToAlchemy({ symbol: 'C', massNumber: 12, orbital: '2p', initial: 3, final: 2 });
+    const computed = mapElementToAlchemy({ symbol: 'C', massNumber: 12, exactAtomicMassU: 12, orbital: '2p', initial: 3, final: 2, classical: 'Earth', tria: 'Salt' });
+    const pass = pending.engine.nuclear.status === 'needs-exact-isotope-mass' && pending.engine.nuclear.result === null &&
+      Math.abs(computed.engine.nuclear.result.totalMeV - 92.16173687328998) < 1e-9 &&
+      Math.abs(computed.engine.stoichiometry.result - 16.399134127050207) < 1e-9 &&
+      computed.engine.pathway.physicalClaim === false && computed.symbolic.physicalClaim === false &&
+      computed.symbolic.qualities.element === 'Earth' && computed.symbolic.tria.weights.join(',') === '0,0,1';
+    return { name, pass, detail: t('tests.alchemyBridge', { binding: computed.engine.nuclear.result.totalMeV.toFixed(6), yieldGrams: computed.engine.stoichiometry.result.toFixed(6) }) };
   });
   return results;
 }

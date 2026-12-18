@@ -89,7 +89,7 @@ export function initEvidenceLedgerLab(notify = () => {}) {
     });
     render(); toast(t('evidenceLedger.seeded'));
   });
-  load().then(() => render());
+  return load().then(() => render());
 }
 
 export { append as recordExperiment, render as renderEvidenceLedger };

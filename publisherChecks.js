@@ -56,7 +56,7 @@ export async function runPublisherChecks() {
   });
   await run('test_skeleton_studio_audit', async () => {
     const checks = {};
-    for (const path of ['index.html', 'main.js', 'evidenceLedger.js', 'evidenceLedgerLab.js', 'publisher.js']) {
+    for (const path of ['index.html', 'main.js', 'evidenceLedger.js', 'evidenceLedgerLab.js', 'publisher.js', 'quantumElements.js', 'alchemyElementBridge.js', 'alchemyElementsLab.js', 'solver.js', 'advancedChecks.js']) {
       const response = await fetch(new URL(`./${path}`, import.meta.url));
       checks[path] = response.ok ? await response.text() : '';
     }
@@ -66,7 +66,14 @@ export async function runPublisherChecks() {
     const ledgerOk = fields.every(field => checks['evidenceLedger.js'].includes(field)) && checks['evidenceLedger.js'].includes("STATUSES = Object.freeze(['PROPOSED'");
     const receiptOk = checks['evidenceLedgerLab.js'].includes('copyReceipt(record)') && checks['index.html'].includes('data-tab="evidence-ledger"');
     const freezeOk = checks['index.html'].includes('Toolkit v1.3.0') && checks['publisher.js'].includes('v1.3.0') && checks['publisher.js'].includes('MAIN_APP_URL = `${PAGES_URL}index.html`');
-    const pass = entryOk && wiringOk && ledgerOk && receiptOk && freezeOk;
+    const elementOk = WORKSPACE_FILES.includes('quantumElements.js') && WORKSPACE_FILES.includes('alchemyElementBridge.js') && WORKSPACE_FILES.includes('alchemyElementsLab.js') &&
+      checks['quantumElements.js'].includes('export const ELEMENTS') && checks['quantumElements.js'].includes('slaterShielding') &&
+      checks['alchemyElementBridge.js'].includes('mapElementToAlchemy') && checks['alchemyElementBridge.js'].includes('nuclearBindingEnergy') &&
+      checks['alchemyElementsLab.js'].includes("modelType: 'computation'") && checks['alchemyElementsLab.js'].includes("modelType: 'hypothesis'") &&
+      checks['main.js'].includes('initAlchemyElementsLab(') && checks['main.js'].includes('runAlchemyElementChecks()') &&
+      checks['index.html'].includes('id="qeElement"') && checks['index.html'].includes('id="qeReceiptBtn"') &&
+      checks['solver.js'].includes('psi.re.length !== N') && checks['advancedChecks.js'].includes('test_tdse_split_frame_observables');
+    const pass = entryOk && wiringOk && ledgerOk && receiptOk && freezeOk && elementOk;
     return { name: 'test_skeleton_studio_audit', pass, detail: t('tests.skeletonAudit') };
   });
   return results;

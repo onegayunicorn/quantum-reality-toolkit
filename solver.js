@@ -203,15 +203,38 @@ function gauss(random = Math.random) {
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 }
 
-const realPart = value => Array.isArray(value) ? value[0] : (typeof value === 'number' ? value : value.re);
-const imagPart = value => Array.isArray(value) ? value[1] : (typeof value === 'number' ? 0 : value.im);
-export const probability = value => { const r = realPart(value), i = imagPart(value); return r * r + i * i; };
+const realPart = value => {
+  if (typeof value === 'number') return value;
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return value[0];
+  if (value && typeof value === 'object' && 're' in value) return value.re;
+  throw new Error('Invalid wavefunction amplitude.');
+};
+const imagPart = value => {
+  if (typeof value === 'number') return 0;
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return value[1] || 0;
+  if (value && typeof value === 'object' && 'im' in value) return value.im;
+  throw new Error('Invalid wavefunction amplitude.');
+};
+export const probability = value => {
+  const r = realPart(value), i = imagPart(value), result = r * r + i * i;
+  if (!Number.isFinite(result)) throw new Error('Wavefunction amplitudes must be finite.');
+  return result;
+};
 
 export function observables(x, psi, dx) {
+  if (!x || x.length < 2 || !Number.isFinite(dx) || dx <= 0) throw new Error('A valid grid and positive grid spacing are required.');
   const N = x.length;
+  // Eigenstates are arrays of real/complex amplitudes. TDSE frames instead
+  // store { re: Float64Array, im: Float64Array }; support both at this boundary.
+  const split = psi && typeof psi === 'object' && !Array.isArray(psi) &&
+    psi.re != null && psi.im != null && typeof psi.re !== 'number' && typeof psi.im !== 'number';
+  if (split ? psi.re.length !== N || psi.im.length !== N : !psi || psi.length !== N) {
+    throw new Error('Wavefunction and grid lengths must match.');
+  }
+  const at = index => split ? { re: psi.re[index], im: psi.im[index] } : psi[index];
   let norm = 0, ex = 0, ex2 = 0;
   for (let i = 0; i < N; i++) {
-    const p = probability(psi[i]);
+    const p = probability(at(i));
     norm += p * dx; ex += p * x[i] * dx; ex2 += p * x[i] * x[i] * dx;
   }
   if (!(norm > 0) || !Number.isFinite(norm)) throw new Error('Cannot compute observables for a zero or invalid norm.');
@@ -219,12 +242,12 @@ export function observables(x, psi, dx) {
   for (let i = 0; i < N; i++) {
     const im = Math.max(0, i - 1), ip = Math.min(N - 1, i + 1);
     const denominator = x[ip] - x[im] || dx;
-    derivativeRe[i] = (realPart(psi[ip]) - realPart(psi[im])) / denominator;
-    derivativeIm[i] = (imagPart(psi[ip]) - imagPart(psi[im])) / denominator;
+    derivativeRe[i] = (realPart(at(ip)) - realPart(at(im))) / denominator;
+    derivativeIm[i] = (imagPart(at(ip)) - imagPart(at(im))) / denominator;
   }
   let momentumIntegral = 0, ep2 = 0;
   for (let i = 0; i < N; i++) {
-    const r = realPart(psi[i]), im = imagPart(psi[i]);
+    const amplitude = at(i), r = realPart(amplitude), im = imagPart(amplitude);
     momentumIntegral += (r * derivativeIm[i] - im * derivativeRe[i]) * dx;
     ep2 += (derivativeRe[i] ** 2 + derivativeIm[i] ** 2) * dx;
   }

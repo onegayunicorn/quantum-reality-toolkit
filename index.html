@@ -868,6 +868,28 @@
         <div class="row2"><div><label for="converterReactantCoeff" data-i18n="alchemy.reactantCoeff">Reactant coefficient</label><input id="converterReactantCoeff" type="number" min="0.000001" step="any" value="1"></div><div><label for="converterProductCoeff" data-i18n="alchemy.productCoeff">Product coefficient</label><input id="converterProductCoeff" type="number" min="0.000001" step="any" value="1"></div></div>
         <button id="converterBtn" class="secondary" type="button" data-i18n="alchemy.calculateYield">Calculate theoretical yield</button><div id="converterResult" class="resultBox" aria-live="polite"></div>
       </div>
+      <div class="card lab-grid" id="alchemyElementsCard">
+        <h3 data-i18n="alchemyElements.heading">7 · Quantum element → Alchemy engine mapping</h3>
+        <p class="note" data-i18n="alchemyElements.desc">Explore all 118 elements with orbital-specific Slater estimates and hydrogenic transitions, then map the selected element into the existing Alchemy engine. Quantum calculations, nuclear/stoichiometric context, and symbolic mappings remain separate. Multi-electron outputs are approximations, not measured atomic spectra.</p>
+        <div class="auditNotice"><strong data-i18n="alchemyElements.boundaryTitle">Model boundary</strong><span data-i18n="alchemyElements.boundaryText">Classical elements and Tria Prima are explicit user-selected hypotheses. Nuclear pathways are candidates only. Neither is inferred from Z_eff or photon energy. For nuclear binding, use Copy context, enter an exact isotope mass with matching Z and A, then calculate the element mapping again.</span></div>
+        <div class="qeControls">
+          <div><label for="qeElement" data-i18n="alchemyElements.element">Chemical element</label><select id="qeElement"></select></div>
+          <div><label for="qeCharge" data-i18n="alchemyElements.charge">Net charge</label><input id="qeCharge" type="number" min="-10" max="10" step="1" value="0"></div>
+          <div><label for="qeOrbital" data-i18n="alchemyElements.orbital">Occupied orbital for Z_eff</label><select id="qeOrbital"></select><p id="qeOrbitalHint" class="note"></p></div>
+          <div><label for="qeInitial" data-i18n="alchemyElements.initialLevel">Initial level nᵢ</label><input id="qeInitial" type="number" min="1" max="12" step="1" value="3"></div>
+          <div><label for="qeFinal" data-i18n="alchemyElements.finalLevel">Final level n_f</label><input id="qeFinal" type="number" min="1" max="12" step="1" value="2"></div>
+          <div><label for="qeMassNumber" data-i18n="alchemyElements.massNumber">Representative mass number A</label><input id="qeMassNumber" type="number" min="1" step="1" value="12"></div>
+          <div><label for="qeClassical" data-i18n="alchemyElements.classical">Symbolic classical element (hypothesis)</label><select id="qeClassical"><option value="Unassigned" data-i18n="alchemyElements.unassigned">Unassigned</option><option value="Fire" data-i18n="alchemyElements.fire">Fire</option><option value="Air" data-i18n="alchemyElements.air">Air</option><option value="Water" data-i18n="alchemyElements.water">Water</option><option value="Earth" data-i18n="alchemyElements.earth">Earth</option></select></div>
+          <div><label for="qeTria" data-i18n="alchemyElements.tria">Symbolic Tria Prima (hypothesis)</label><select id="qeTria"><option value="Unassigned" data-i18n="alchemyElements.unassigned">Unassigned</option><option value="Sulfur" data-i18n="alchemyElements.sulfurSymbol">Sulfur</option><option value="Mercury" data-i18n="alchemyElements.mercurySymbol">Mercury</option><option value="Salt" data-i18n="alchemyElements.saltSymbol">Salt</option></select></div>
+        </div>
+        <div class="btnrow qeActions"><button id="qeRunBtn" class="primary compact" type="button" data-i18n="alchemyElements.run">Calculate element mapping</button><button id="qeNuclearLinkBtn" class="secondary" type="button" data-i18n="alchemyElements.linkNuclear">Copy context to nuclear &amp; molar mappers</button></div>
+        <div class="qeMappingGrid">
+          <div><h4 data-i18n="alchemyElements.equations">Coded equation catalog</h4><div id="qeEquationCatalog" class="qeEquationCatalog"></div></div>
+          <div><h4 data-i18n="alchemyElements.result">Run output</h4><div id="qeResult" class="resultBox" aria-live="polite" data-i18n="alchemyElements.empty">Choose an element and calculate the mapping.</div></div>
+        </div>
+        <div class="btnrow qeActions"><button id="qeExportBtn" class="secondary" type="button" data-i18n="alchemyElements.exportJson">Download mapping JSON</button><button id="qeSpectrumBtn" class="secondary" type="button" data-i18n="alchemyElements.exportSpectrum">Download transition CSV</button><button id="qeReceiptBtn" class="secondary" type="button" data-i18n="alchemyElements.copyReceipt">Copy experiment receipt</button></div>
+        <p id="qeExportStatus" class="note" aria-live="polite"></p>
+      </div>
     </section>
 
     <section id="panel-entanglement" class="panel" aria-labelledby="entanglementHeading" hidden="">
