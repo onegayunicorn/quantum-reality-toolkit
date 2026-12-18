@@ -3,6 +3,7 @@ import { createProjectZip } from './projectExport.js';
 export const OWNER = 'onegayunicorn';
 export const REPO = 'quantum-reality-toolkit';
 export const PAGES_URL = `https://${OWNER}.github.io/${REPO}/`;
+export const MAIN_APP_URL = `${PAGES_URL}index.html`;
 export const REPO_URL = `https://github.com/${OWNER}/${REPO}`;
 
 // Explicit allow-list: managed runtime files and secrets are never exported.
@@ -70,9 +71,9 @@ export function buildPublishFiles(workspace, emblemSvg, tagValue) {
   const tag = cleanTag(tagValue);
   const files = { ...workspace, 'emblem.svg': emblemSvg };
   files['.nojekyll'] = '';
-  files['brand.json'] = JSON.stringify({ tag, emblem: 'emblem.svg', owner: OWNER, repository: REPO, pages: PAGES_URL }, null, 2) + '\n';
-  files['README.md'] = `# Quantum Reality Toolkit\n\nPublished by **${tag}**.\n\nA modular browser physics toolkit with quantum solvers, calibration, control labs, entanglement checks, counterfactual validation, tests, and reproducible exports.\n\n## Run locally\n\nServe this folder over HTTP (ES modules do not run reliably from file://):\n\n\`\`\`sh\npython3 -m http.server 8000\n\`\`\`\n\nOpen http://localhost:8000/ . Chart.js loads from jsDelivr; the toolkit provides a fallback when charts are unavailable.\n\n## GitHub Pages\n\nPublish the repository root from the \`main\` branch, or use the publishing page in the app. The expected site is ${PAGES_URL}\n\nNo access token is included in this download. GitHub sync requires a user-supplied fine-grained token with Contents read/write permission.\n`;
-  files['PAGES.md'] = `# Pages publishing\n\n1. Sync the files to ${REPO_URL}.\n2. Open **Settings → Pages**.\n3. Choose **Deploy from a branch**, branch **main**, folder **/(root)**.\n4. Save and wait for the Pages build.\n5. Launch ${PAGES_URL}\n\nThe app's **Enable / check Pages** button can request this configuration through GitHub's API when supplied a token with Pages administration permission. A successful API request does not mean the build has finished.\n`;
+  files['brand.json'] = JSON.stringify({ tag, emblem: 'emblem.svg', owner: OWNER, repository: REPO, pages: PAGES_URL, mainApp: MAIN_APP_URL, entry: 'index.html' }, null, 2) + '\n';
+  files['README.md'] = `# Quantum Reality Toolkit\n\nPublished by **${tag}**.\n\nA modular browser physics toolkit with quantum solvers, calibration, control labs, entanglement checks, counterfactual validation, tests, and reproducible exports.\n\n## Run locally\n\nServe this folder over HTTP (ES modules do not run reliably from file://):\n\n\`\`\`sh\npython3 -m http.server 8000\n\`\`\`\n\nOpen http://localhost:8000/index.html . Chart.js loads from jsDelivr; the toolkit provides a fallback when charts are unavailable.\n\n## GitHub Pages\n\nPublish the repository root from the \`main\` branch, or use the publishing page in the app. The main application entry point is \`index.html\`; launch it at ${MAIN_APP_URL}\n\nNo access token is included in this download. GitHub sync requires a user-supplied fine-grained token with Contents read/write permission.\n`;
+  files['PAGES.md'] = `# Pages publishing\n\n1. Sync the files to ${REPO_URL}.\n2. Open **Settings → Pages**.\n3. Choose **Deploy from a branch**, branch **main**, folder **/(root)**.\n4. Save and wait for the Pages build.\n5. Launch the main app at ${MAIN_APP_URL}\n\nThe repository root also serves \`index.html\` automatically at ${PAGES_URL}. The publishing control panel remains separate at \`publish.html\`. The app's **Enable / check Pages** button can request this configuration through GitHub's API when supplied a token with Pages administration permission. A successful API request does not mean the build has finished.\n`;
   return files;
 }
 

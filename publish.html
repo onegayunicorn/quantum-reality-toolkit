@@ -67,7 +67,7 @@
 
       <section class="card publish-card" aria-labelledby="pagesHeading">
         <h2 id="pagesHeading" data-i18n="publish.pages">3 · Host on GitHub Pages</h2>
-        <p data-i18n="publish.pagesDesc">Enable Pages from the selected branch and repository root, or check its current configuration. Enabling requires Pages administration permission; deployment can take several minutes.</p>
+        <p data-i18n="publish.pagesDesc">Enable Pages from the selected branch and repository root so it serves the main index.html. Enabling requires Pages administration permission; deployment can take several minutes.</p>
         <div class="publish-actions">
           <button id="pagesBtn" class="publish-secondary" type="button" data-i18n="publish.pagesBtn">Enable / check Pages</button>
           <a id="repoLink" class="publish-link" href="https://github.com/onegayunicorn/quantum-reality-toolkit" target="_blank" rel="noopener noreferrer" data-i18n="publish.repoSettings">Open repository</a>
@@ -75,17 +75,17 @@
         <ol class="publish-steps">
           <li data-i18n="publish.step1">Sync the app first.</li>
           <li data-i18n="publish.step2">If needed, open Settings → Pages and choose Deploy from a branch → main → /(root).</li>
-          <li data-i18n="publish.step3">Wait for the Pages build, then launch the public URL.</li>
+          <li data-i18n="publish.step3">Wait for the Pages build, then launch the main app at index.html.</li>
         </ol>
         <p id="pagesStatus" class="publish-status" role="status" aria-live="polite" data-i18n="publish.pagesReady">Pages has not been checked in this session.</p>
       </section>
 
       <section class="card publish-card" aria-labelledby="launchHeading">
         <h2 id="launchHeading" data-i18n="publish.launch">4 · Launch the published app</h2>
-        <p data-i18n="publish.launchDesc">This opens the expected GitHub Pages address in a new tab. If it shows 404, sync and enable Pages first, then wait for deployment.</p>
-        <p id="pagesUrl" class="publish-repo">https://onegayunicorn.github.io/quantum-reality-toolkit/</p>
+        <p data-i18n="publish.launchDesc">This opens the main toolkit index.html on GitHub Pages in a new tab—not this publishing panel. If it shows 404, sync and enable Pages first, then wait for deployment.</p>
+        <p id="pagesUrl" class="publish-repo">https://onegayunicorn.github.io/quantum-reality-toolkit/index.html</p>
         <div class="publish-actions">
-          <a id="launchBtn" class="publish-primary" href="https://onegayunicorn.github.io/quantum-reality-toolkit/" target="_blank" rel="noopener noreferrer" data-i18n="publish.launchBtn">Launch from GitHub Pages ↗</a>
+          <a id="launchBtn" class="publish-primary" href="https://onegayunicorn.github.io/quantum-reality-toolkit/index.html" target="_blank" rel="noopener noreferrer" data-i18n="publish.launchBtn">Launch main index.html from Pages ↗</a>
           <a class="publish-secondary" href="index.html" data-i18n="publish.previewLocal">Preview this copy</a>
         </div>
         <p class="publish-note" data-i18n="publish.standaloneNote">The exported site loads its English catalog directly and does not require the miniapp preview service. Sensor access and GitHub sync depend on browser permissions and hosting.</p>

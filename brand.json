@@ -3,5 +3,7 @@
   "emblem": "emblem.svg",
   "owner": "onegayunicorn",
   "repository": "quantum-reality-toolkit",
-  "pages": "https://onegayunicorn.github.io/quantum-reality-toolkit/"
+  "pages": "https://onegayunicorn.github.io/quantum-reality-toolkit/",
+  "mainApp": "https://onegayunicorn.github.io/quantum-reality-toolkit/index.html",
+  "entry": "index.html"
 }

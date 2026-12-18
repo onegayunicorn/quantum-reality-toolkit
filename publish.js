@@ -1,7 +1,7 @@
 import { initStandaloneI18n } from './standaloneI18n.js';
 import { downloadBlob } from './projectExport.js';
 import {
-  REPO_URL, PAGES_URL, WORKSPACE_FILES, loadWorkspaceFiles, sanitizeEmblem,
+  REPO_URL, MAIN_APP_URL, WORKSPACE_FILES, loadWorkspaceFiles, sanitizeEmblem,
   buildPublishFiles, createPublishZip, syncToGitHub, enableGithubPages
 } from './publisher.js';
 
@@ -123,7 +123,7 @@ async function pagesHost() {
       branch: $('branchInput').value.trim()
     });
     $('githubToken').value = '';
-    const url = result.html_url || PAGES_URL;
+    const url = MAIN_APP_URL;
     status('pagesStatus', result.created ? 'publish.pagesCreated' : 'publish.pagesExisting', 'success', { url });
   } catch (error) {
     console.error(error);
@@ -171,7 +171,8 @@ async function init() {
       preparedFiles = null;
     });
     $('repoLink').href = REPO_URL;
-    $('launchBtn').href = PAGES_URL;
+    $('launchBtn').href = MAIN_APP_URL;
+    $('pagesUrl').textContent = MAIN_APP_URL;
     document.documentElement.dataset.appReady = 'true';
   } catch (error) {
     console.error(error);

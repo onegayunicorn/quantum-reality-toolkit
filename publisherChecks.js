@@ -1,4 +1,4 @@
-import { WORKSPACE_FILES, OWNER, REPO, PAGES_URL, cleanTag, sanitizeEmblem, buildPublishFiles, createPublishZip, syncToGitHub } from './publisher.js';
+import { WORKSPACE_FILES, OWNER, REPO, PAGES_URL, MAIN_APP_URL, cleanTag, sanitizeEmblem, buildPublishFiles, createPublishZip, syncToGitHub } from './publisher.js';
 import { translate } from './standaloneI18n.js';
 
 const t = (key, values) => window.miniappI18n?.t(key, values) ?? key;
@@ -27,7 +27,7 @@ export async function runPublisherChecks() {
     const safe = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>';
     const files = buildPublishFiles({ 'index.html': '<html></html>' }, safe, 'onegayunicorn · Ω-TJP-Ω1');
     const brand = JSON.parse(files['brand.json']);
-    const pass = rejected && brand.owner === OWNER && brand.repository === REPO && brand.pages === PAGES_URL && files['.nojekyll'] === '' && files['README.md'].includes('onegayunicorn');
+    const pass = rejected && brand.owner === OWNER && brand.repository === REPO && brand.pages === PAGES_URL && brand.mainApp === MAIN_APP_URL && brand.entry === 'index.html' && MAIN_APP_URL === `${PAGES_URL}index.html` && files['PAGES.md'].includes(MAIN_APP_URL) && files['.nojekyll'] === '' && files['README.md'].includes('onegayunicorn');
     return { name: 'test_publisher_brand', pass, detail: t('tests.publisherBrand') };
   });
   await run('test_publisher_tag_guards', () => {
