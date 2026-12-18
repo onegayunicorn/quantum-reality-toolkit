@@ -41,7 +41,7 @@ export async function runPublisherChecks() {
     const blob = createPublishZip({ 'folder/test.txt': 'hello' });
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const view = new DataView(bytes.buffer);
-    const pass = blob.type === 'application/zip' && view.getUint32(0, true) === 0x04034b50 && view.getUint32(bytes.length - 22, true) === 0x06054b50;
+    const pass = blob.type === 'application/zip' && view.getUint32(0, true) === 0x04034b50 && view.getUint32(bytes.length - 22, true) === 0x06054b50 && view.getUint32(14, true) === 0x3610a686;
     return { name: 'test_publisher_zip', pass, detail: t('tests.publisherZip', { bytes: bytes.length }) };
   });
   await run('test_publisher_sync_guard', async () => {

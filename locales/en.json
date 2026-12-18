@@ -457,7 +457,7 @@
     "signalResult": "NONPHYSICAL SIGNALING TOY · shots/setting: {shots}\nSampled S = {S} · |S| = {absS} · ideal quantum |S| = {quantum}\nBob marginal-setting difference: {signal} — setting dependence permits communication.\nThis model is excluded as a local realistic explanation; it is shown only to test the audit.",
     "finiteViolation": "Finite-shot |S| exceeds 2; this alone is not statistically significant without a confidence analysis.", "withinBound": "This finite-shot estimate is within |S|≤2; individual samples can still fluctuate outside it.",
     "scalingTitle": "4 · Micro–macro scaling audit",
-    "scalingDesc": "For the ansatz A_th ∝ m^1/2 f^β, the default ratios predict 10^1.5 at β=1. Fitting the cited 10^-4 ratio requires β=1/6. This is algebra, not a derived law or environmental explanation.",
+    "scalingDesc": "For the ansatz A_th ∝ m^1/2 f^β, the default ratios predict 10^1.5 at β=1. Fitting the cited 10^-4 ratio requires β=1/12. This is algebra, not a derived law or environmental explanation.",
     "massRatio": "Mass ratio m_micro/m_macro", "frequencyRatio": "Frequency ratio f_micro/f_macro", "empiricalRatio": "Cited amplitude ratio",
     "scalingResult": "β=1 prediction: {predicted} · cited ratio: {empirical}\nFitted β: {beta} · required extra attenuation: {attenuation}\nFitted ansatz prediction: {fitted}\nStatus: UNVALIDATED ANSATZ — no physical mechanism is established.",
     "interferenceTitle": "5 · Two-port interference and visibility",
@@ -769,7 +769,7 @@
     ,"ledgerModelTypes": "Four model-type boundaries verified: computation, simulation, hypothesis, evidence",
     "ledgerStatusPolicy": "Status cannot be promoted by prose; unknown values remain PROPOSED",
     "ledgerCanonicalHash": "Canonical JSON ordering produces a stable hash input",
-    "ledgerReceiptFields": "Experiment receipt contains module, model, equation, inputs, seed, result, uncertainty, status, and hash",
+    "ledgerSha256": "Known-answer SHA-256 vectors for the ledger hash match the published standard values.", "ledgerOrigin": "Run origin is recorded for new ledger records; legacy records are left unchanged.", "ledgerReceiptFields": "Experiment receipt contains module, model, equation, inputs, seed, result, uncertainty, status, and hash",
     "skeletonAudit": "Skeleton Studio audit checked entry point, modules, ledger fields, receipt button, and v1.3.0 Pages metadata"
   },
   "evidenceLedger": {

@@ -162,6 +162,63 @@ function rk4(state, dt, dephasing, sinkRate) {
   return state.map((value, i) => add(value, scale(add(add(k1[i], scale(k2[i], 2)), add(scale(k3[i], 2), k4[i])), dt / 6)));
 }
 
+const cmul = (a, b) => c(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re);
+
+// Jacobi diagonalisation with eigenvectors for a small real symmetric matrix.
+// vectors[j][k] is component k of the eigenvector paired with values[j].
+function symmetricEigenpairs(input) {
+  const n = input.length, a = input.map(row => row.slice());
+  const v = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+  for (let sweep = 0; sweep < 100; sweep++) {
+    let off = 0;
+    for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) off += a[p][q] * a[p][q];
+    if (off < 1e-30) break;
+    for (let p = 0; p < n - 1; p++) for (let q = p + 1; q < n; q++) {
+      const apq = a[p][q];
+      if (Math.abs(apq) < 1e-300) continue;
+      const tau = (a[q][q] - a[p][p]) / (2 * apq);
+      const tangent = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+      const cosine = 1 / Math.sqrt(1 + tangent * tangent), sine = tangent * cosine;
+      for (let k = 0; k < n; k++) { const akp = a[k][p], akq = a[k][q]; a[k][p] = cosine * akp - sine * akq; a[k][q] = sine * akp + cosine * akq; }
+      for (let k = 0; k < n; k++) { const apk = a[p][k], aqk = a[q][k]; a[p][k] = cosine * apk - sine * aqk; a[q][k] = sine * apk + cosine * aqk; }
+      for (let k = 0; k < n; k++) { const vkp = v[k][p], vkq = v[k][q]; v[k][p] = cosine * vkp - sine * vkq; v[k][q] = sine * vkp + cosine * vkq; }
+    }
+  }
+  const order = [...Array(n).keys()].sort((x, y) => a[x][x] - a[y][y]);
+  return { values: order.map(i => a[i][i]), vectors: order.map(j => v.map(row => row[j])) };
+}
+
+// Exact one-step propagator exp(-iHdt) for the real symmetric FMO Hamiltonian.
+function fmoPropagator(dt) {
+  const { values, vectors } = symmetricEigenpairs(FMO_HAMILTONIAN);
+  const U = Array.from({ length: 7 }, () => Array.from({ length: 7 }, () => c()));
+  values.forEach((energy, j) => {
+    const phase = -energy * dt, factor = c(Math.cos(phase), Math.sin(phase));
+    for (let m = 0; m < 7; m++) for (let k = 0; k < 7; k++) {
+      U[m][k] = add(U[m][k], scale(factor, vectors[j][m] * vectors[j][k]));
+    }
+  });
+  return U;
+}
+
+// Closed-system step rho -> U rho U-dagger on the 7x7 block; the sink entry is carried over.
+function fmoUnitaryStep(state, U) {
+  const n = 7, rho = state.slice(0, n * n);
+  const left = Array.from({ length: n * n }, () => c());
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    let sum = c();
+    for (let k = 0; k < n; k++) sum = add(sum, cmul(U[i][k], rho[k * n + j]));
+    left[i * n + j] = sum;
+  }
+  const next = state.slice();
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    let sum = c();
+    for (let k = 0; k < n; k++) sum = add(sum, cmul(left[i * n + k], c(U[j][k].re, -U[j][k].im)));
+    next[i * n + j] = sum;
+  }
+  return next;
+}
+
 function symmetricEigenvalues(input) {
   const n = input.length, a = input.map(row => row.slice());
   for (let iteration = 0; iteration < 60 * n * n; iteration++) {
@@ -215,21 +272,23 @@ export function simulateFMO({ initialSite = 0, dephasing = 0.15, sinkRate = 0.8,
     const metrics = fmoMetrics(state, entropy);
     history.push({ t: step * dt, populations: Array.from({ length: 7 }, (_, i) => state[i * 7 + i].re), ...metrics });
   };
+  const closed = dephasing === 0 && sinkRate === 0;
+  const propagator = closed ? fmoPropagator(dt) : null;
   record(0, true);
   for (let step = 1; step <= steps; step++) {
-    state = rk4(state, dt, dephasing, sinkRate);
+    state = closed ? fmoUnitaryStep(state, propagator) : rk4(state, dt, dephasing, sinkRate);
     record(step, step % 25 === 0 || step === steps);
   }
   const final = history[history.length - 1];
   if (![final.trace, final.sink, final.purity].every(Number.isFinite) || final.trace < -1e-8 || final.sink < -1e-8) throw new Error('The FMO integration became non-finite; reduce the time step or rates.');
   return { history, final, initialSite, dephasing, sinkRate, duration: steps * dt, dt, steps,
     traceError: Math.abs(final.trace + final.sink - 1), efficiency: final.sink,
-    method: 'RK4 Lindblad: -i[H,rho] + local dephasing + one irreversible sink at site 3; Hamiltonian from Adolphs & Renger (2006), f=0.8 point-dipole couplings.' };
+    method: (closed ? 'Closed system: exact unitary propagation exp(-iHdt).' : 'Open system: RK4 Lindblad, -i[H,rho] + local dephasing + one irreversible sink at site 3.') + ' Hamiltonian from Adolphs & Renger (2006), f=0.8 point-dipole couplings.' };
 }
 
 export function runAlchemyChecks() {
   const results = [];
-  const run = (name, callback) => { try { results.push(callback()); } catch (error) { results.push({ name, pass: false, detail: String(error) }); } };
+  const run = (name, callback) => { try { results.push({ ...callback(), name }); } catch (error) { results.push({ name, pass: false, detail: String(error) }); } };
   run('test_alchemy_thermodynamics', () => {
     const gibbs = gibbsFreeEnergy(10000, 20, 300), arrhenius = arrheniusRate(3.2e4, 0, 298.15);
     const pressure = clausiusClapeyron(101325, 300, 300, 40000);

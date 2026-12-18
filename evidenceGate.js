@@ -58,7 +58,7 @@ export function runEvidenceChecks() {
     reference: 'Reference 9.81 versus device 9.74 m/s²; error 0.71%, budget ±2%.',
     independent: true, validatorName: 'Independent Validator'
   };
-  const run = (name, callback) => { try { results.push(callback()); } catch (error) { results.push({ name, pass: false, detail: String(error) }); } };
+  const run = (name, callback) => { try { results.push({ ...callback(), name }); } catch (error) { results.push({ name, pass: false, detail: String(error) }); } };
   run('test_evidence_qualifying_and_boundaries', () => {
     const pass = evaluateEvidence(base, '2026-11-13').promotable && evaluateEvidence({ ...base, rate: 1, duration: 1 }, '2026-11-13').promotable && evaluateEvidence({ ...base, rate: 1000, duration: 86400 }, '2026-11-13').promotable;
     return { name, pass, detail: t('tests.evidenceBase') };

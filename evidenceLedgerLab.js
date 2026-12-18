@@ -1,5 +1,6 @@
 // evidenceLedgerLab.js — UI controller for the shared cross-lab evidence ledger.
-import { load, append, verify, list, exportJson, receipt, copyReceipt } from './evidenceLedger.js';
+import { load, append, verify, list, exportJson, copyReceipt } from './evidenceLedger.js';
+import { downloadBlob } from './projectExport.js';
 
 const $ = id => document.getElementById(id);
 const t = (key, values) => window.miniappI18n?.t(key, values) ?? key;
@@ -13,7 +14,10 @@ function short(value, max = 120) {
 
 function badge(status) {
   const className = status === 'VERIFIED' ? 'pass' : status === 'REJECTED' ? 'fail' : 'pending';
-  return `<span class="evidenceBadge ${className}">${status}</span>`;
+  const span = document.createElement('span');
+  span.className = `evidenceBadge ${className}`;
+  span.textContent = status;
+  return span;
 }
 
 function render(filter = '') {
@@ -35,7 +39,7 @@ function render(filter = '') {
   current.forEach(record => {
     const row = document.createElement('tr');
     const cells = [
-      `${record.id}\n${record.timestampUtc.slice(0, 19)}Z`,
+      `${record.id}\n${record.timestampUtc.slice(0, 19)}Z · v${record.version}${record.origin ? ` · ${record.origin}` : ''}`,
       `${record.module}\n${record.equation}`,
       `${record.modelType}\nseed=${short(record.seed, 40)}`,
       short(record.result, 150),
@@ -44,7 +48,7 @@ function render(filter = '') {
     ];
     cells.forEach((value, index) => {
       const cell = document.createElement('td');
-      if (index === 4) cell.innerHTML = value;
+      if (index === 4) cell.append(value);
       else cell.textContent = value;
       row.appendChild(cell);
     });
@@ -58,8 +62,12 @@ function render(filter = '') {
     const check = document.createElement('button');
     check.type = 'button'; check.className = 'secondary small'; check.textContent = t('evidenceLedger.verifyHash');
     check.addEventListener('click', async () => {
-      const result = await verify(record);
-      toast(result.ok ? t('evidenceLedger.hashValid') : t('evidenceLedger.hashInvalid'));
+      try {
+        const result = await verify(record);
+        toast(result.ok ? t('evidenceLedger.hashValid') : t('evidenceLedger.hashInvalid'));
+      } catch (error) {
+        console.error(error); toast(t('app.error'));
+      }
     });
     actions.append(copy, check);
     tbody.appendChild(row);
@@ -68,11 +76,7 @@ function render(filter = '') {
 }
 
 function downloadJson() {
-  const blob = new Blob([exportJson()], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url; link.download = 'qrt-evidence-ledger-v1.3.0.json'; link.click();
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([exportJson()], { type: 'application/json;charset=utf-8' }), 'qrt-evidence-ledger-v1.3.0.json');
   toast(t('evidenceLedger.downloaded'));
 }
 
@@ -82,12 +86,16 @@ export function initEvidenceLedgerLab(notify = () => {}) {
   $('ledgerDownloadBtn')?.addEventListener('click', downloadJson);
   $('ledgerRefreshBtn')?.addEventListener('click', () => { render(); toast(t('evidenceLedger.refreshed')); });
   $('ledgerSeedBtn')?.addEventListener('click', async () => {
-    await append({
-      module: 'evidence-ledger', modelType: 'computation', equation: 'SHA-256(canonical(record))',
-      inputs: { purpose: 'seed record' }, seed: 130, result: { records: list().length + 1 },
-      uncertainty: { note: 'integrity only' }, status: 'CHECKED'
-    });
-    render(); toast(t('evidenceLedger.seeded'));
+    try {
+      await append({
+        module: 'evidence-ledger', modelType: 'computation', equation: 'SHA-256(canonical(record))',
+        inputs: { purpose: 'seed record' }, seed: 130, result: { records: list().length + 1 },
+        uncertainty: { note: 'integrity only' }, status: 'CHECKED'
+      });
+      render(); toast(t('evidenceLedger.seeded'));
+    } catch (error) {
+      console.error(error); toast(t('app.error'));
+    }
   });
   return load().then(() => render());
 }

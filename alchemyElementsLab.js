@@ -247,7 +247,7 @@ function updateNuclearLink() {
 
 export function runAlchemyElementChecks() {
   const results = [];
-  const run = (name, callback) => { try { results.push(callback()); } catch (error) { results.push({ name, pass: false, detail: String(error) }); } };
+  const run = (name, callback) => { try { results.push({ ...callback(), name }); } catch (error) { results.push({ name, pass: false, detail: String(error) }); } };
   run('test_element_library_118', () => {
     const validation = validateElementLibrary();
     return { name, pass: validation.ok, detail: validation.ok ? t('tests.elementLibrary', { count: ELEMENTS.length }) : validation.errors.join('; ') };

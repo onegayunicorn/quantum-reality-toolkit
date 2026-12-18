@@ -296,7 +296,7 @@ quantum correlations. Persistent shared state alone is insufficient.
 
 ## Scaling hypothesis
 For mass ratio 1e-9 and frequency ratio 1e6, beta=1 predicts 10^1.5 = 31.6228,
-not 1e-4. Fitting 1e-4 requires beta=1/6 and an attenuation of about 3.1623e-6
+not 1e-4. Fitting 1e-4 requires beta=1/12 and an attenuation of about 3.1623e-6
 relative to the beta=1 prediction. This is an algebraic fit, not a derived law.
 
 ## Interference

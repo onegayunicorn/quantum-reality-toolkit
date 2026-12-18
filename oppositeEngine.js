@@ -145,7 +145,7 @@ export function validateDivergences(baseline, opposite) {
 }
 
 export function runOppositeChecks() {
-  const results = [], run = (name, callback) => { try { results.push(callback()); } catch (error) { results.push({ name, pass: false, detail: String(error) }); } };
+  const results = [], run = (name, callback) => { try { results.push({ ...callback(), name }); } catch (error) { results.push({ name, pass: false, detail: String(error) }); } };
   run('test_opposite_gravity_direction', () => {
     const options = { centralMass: 1e12, x0: 10, v0: 0, dt: .001, steps: 100 };
     const real = gravityTrajectory(options, REAL_CONSTANTS).rows.at(-1), opposite = gravityTrajectory(options, OPPOSITE_CONSTANTS).rows.at(-1);

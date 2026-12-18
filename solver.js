@@ -1,5 +1,5 @@
 // Finite-difference 1D Schrödinger solver: -0.5 psi'' + V psi = E psi (hbar=m=1)
-// Symmetric tridiagonal QL algorithm (Numerical Recipes tqli).
+// Lowest tridiagonal eigenpairs: Sturm-sequence bisection plus inverse iteration.
 
 export function potentialFn(type, p) {
   if (type === 'well') {
@@ -32,77 +32,71 @@ export function domainFor(type, p) {
   return [-3.5, 3.5];
 }
 
-// Lanczos with full reorthogonalisation for the lowest eigenpairs of a
-// symmetric tridiagonal matrix, then Jacobi diagonalisation of the small
-// projected matrix T. Deterministic start vector (no RNG) for reproducibility.
-function jacobiSmall(Tin, k) {
-  const A = Tin.map(r => Float64Array.from(r));
-  const V = [];
-  for (let i = 0; i < k; i++) { const r = new Float64Array(k); r[i] = 1; V.push(r); }
-  for (let sweep = 0; sweep < 60; sweep++) {
-    let off = 0;
-    for (let p = 0; p < k; p++) for (let q = p + 1; q < k; q++) off += A[p][q] * A[p][q];
-    if (Math.sqrt(off) < 1e-12) break;
-    for (let p = 0; p < k - 1; p++) for (let q = p + 1; q < k; q++) {
-      const apq = A[p][q];
-      if (Math.abs(apq) < 1e-15) continue;
-      const app = A[p][p], aqq = A[q][q];
-      const tau = (aqq - app) / (2 * apq);
-      const tt = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
-      const c = 1 / Math.sqrt(1 + tt * tt), s = tt * c;
-      for (let r = 0; r < k; r++) { const arp = A[r][p], arq = A[r][q]; A[r][p] = c * arp - s * arq; A[r][q] = s * arp + c * arq; }
-      for (let r = 0; r < k; r++) { const apr = A[p][r], aqr = A[q][r]; A[p][r] = c * apr - s * aqr; A[q][r] = s * apr + c * aqr; }
-      for (let r = 0; r < k; r++) { const vrp = V[r][p], vrq = V[r][q]; V[r][p] = c * vrp - s * vrq; V[r][q] = s * vrp + c * vrq; }
+// Lowest eigenpairs of the symmetric tridiagonal Hamiltonian. Sturm-sequence
+// bisection gives each eigenvalue to machine precision, and inverse iteration
+// (a Thomas solve) gives its eigenvector. Unlike a short Krylov run, this
+// converges at any grid size. The start vector is deterministic.
+function countBelow(d, e, x) {
+  let count = 0, q = 0;
+  for (let i = 0; i < d.length; i++) {
+    if (i === 0) q = d[0] - x;
+    else {
+      if (q === 0) q = 1e-280;
+      q = d[i] - x - (e[i - 1] * e[i - 1]) / q;
     }
+    if (q < 0) count++;
   }
-  const idx = [...Array(k).keys()].sort((a, b) => A[a][a] - A[b][b]);
-  return { values: idx.map(i => A[i][i]), vectors: idx.map(j => { const v = new Float64Array(k); for (let r = 0; r < k; r++) v[r] = V[r][j]; return v; }) };
+  return count;
+}
+
+function kthEigenvalue(d, e, k) {
+  const n = d.length;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const radius = (i > 0 ? Math.abs(e[i - 1]) : 0) + (i < n - 1 ? Math.abs(e[i]) : 0);
+    lo = Math.min(lo, d[i] - radius);
+    hi = Math.max(hi, d[i] + radius);
+  }
+  for (let iteration = 0; iteration < 400; iteration++) {
+    const mid = 0.5 * (lo + hi);
+    if (countBelow(d, e, mid) > k) hi = mid;
+    else lo = mid;
+    if (hi - lo <= 1e-14 * Math.max(1, Math.abs(lo), Math.abs(hi))) break;
+  }
+  return 0.5 * (lo + hi);
+}
+
+function normalizeVector(v) {
+  const norm = Math.sqrt(v.reduce((sum, value) => sum + value * value, 0)) || 1;
+  return v.map(value => value / norm);
+}
+
+function tridiagonalEigenvector(d, e, lambda) {
+  const n = d.length, tiny = 1e-280;
+  const guard = value => (Math.abs(value) < tiny ? (value < 0 ? -tiny : tiny) : value);
+  let x = normalizeVector(Float64Array.from({ length: n }, (_, i) => Math.sin(1.618 * (i + 1)) + 0.3));
+  for (let pass = 0; pass < 3; pass++) {
+    const pivot = new Float64Array(n), rhs = Float64Array.from(x);
+    pivot[0] = guard(d[0] - lambda);
+    for (let i = 1; i < n; i++) {
+      const factor = e[i - 1] / pivot[i - 1];
+      pivot[i] = guard(d[i] - lambda - factor * e[i - 1]);
+      rhs[i] -= factor * rhs[i - 1];
+    }
+    const y = new Float64Array(n);
+    y[n - 1] = rhs[n - 1] / pivot[n - 1];
+    for (let i = n - 2; i >= 0; i--) y[i] = (rhs[i] - e[i] * y[i + 1]) / pivot[i];
+    x = normalizeVector(y);
+  }
+  return x;
 }
 
 function lowestEigenpairs(d, e, n, nStates) {
-  const K = Math.min(n, Math.max(90, nStates * 22));
-  const mv = x => {
-    const y = new Float64Array(n);
-    for (let i = 0; i < n; i++) {
-      y[i] = d[i] * x[i];
-      if (i > 0) y[i] += e[i - 1] * x[i - 1];
-      if (i < n - 1) y[i] += e[i] * x[i + 1];
-    }
-    return y;
-  };
-  // deterministic pseudo-random start (LCG)
-  let seed = 123456789;
-  const rand = () => { seed = (1103515245 * seed + 12345) % 2147483648; return seed / 2147483648 - 0.5; };
-  let q = new Float64Array(n);
-  for (let i = 0; i < n; i++) q[i] = rand();
-  let nrm = Math.sqrt(q.reduce((s, v) => s + v * v, 0)); q = q.map(v => v / nrm);
-  const Q = [], alpha = [], beta = [];
-  let qprev = new Float64Array(n), b = 0;
-  for (let j = 0; j < K; j++) {
-    Q.push(Float64Array.from(q));
-    let w = mv(q);
-    for (let i = 0; i < n; i++) w[i] -= b * qprev[i];
-    let a = 0; for (let i = 0; i < n; i++) a += q[i] * w[i];
-    alpha.push(a);
-    for (let i = 0; i < n; i++) w[i] -= a * q[i];
-    for (let rep = 0; rep < 2; rep++) {
-      for (const qq of Q) { let dot = 0; for (let i = 0; i < n; i++) dot += qq[i] * w[i]; for (let i = 0; i < n; i++) w[i] -= dot * qq[i]; }
-    }
-    b = Math.sqrt(w.reduce((s, v) => s + v * v, 0));
-    beta.push(b);
-    if (b < 1e-11) break;
-    qprev = q; q = w.map(v => v / b);
-  }
-  const k = alpha.length;
-  const T = [];
-  for (let i = 0; i < k; i++) { const row = new Float64Array(k); row[i] = alpha[i]; if (i > 0) row[i - 1] = beta[i - 1]; if (i < k - 1) row[i + 1] = beta[i]; T.push(row); }
-  const { values, vectors } = jacobiSmall(T, k);
   const energies = [], vecs = [];
-  for (let s = 0; s < Math.min(nStates, k); s++) {
-    energies.push(values[s]);
-    const v = new Float64Array(n);
-    for (let j = 0; j < k; j++) { const coef = vectors[s][j]; if (coef === 0) continue; const qj = Q[j]; for (let i = 0; i < n; i++) v[i] += coef * qj[i]; }
-    vecs.push(v);
+  for (let s = 0; s < Math.min(nStates, n); s++) {
+    const lambda = kthEigenvalue(d, e, s);
+    energies.push(lambda);
+    vecs.push(tridiagonalEigenvector(d, e, lambda));
   }
   return { energies, vecs };
 }

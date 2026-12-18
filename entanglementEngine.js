@@ -148,7 +148,7 @@ function rotateY(state, angle, qubit) {
 function rotatedMeasurement(state, angleA, angleB, shots, seed, weight) {
   const rotated = rotateY(rotateY(normalizeState(state), -angleA, 0), -angleB, 1);
   const result = measurePair(rotated, shots, seed);
-  const ideal = Object.entries(result.probabilities).reduce((sum, item) => {
+  const ideal = result.probabilities.reduce((sum, item) => {
     const signA = item.label[0] === '0' ? 1 : -1, signB = item.label[1] === '0' ? 1 : -1;
     return sum + signA * signB * item.probability;
   }, 0);
@@ -176,7 +176,7 @@ export function verifyHashChain(records, sha256) {
 
 export function runEntanglementChecks() {
   const results = [];
-  const run = (name, callback) => { try { results.push(callback()); } catch (error) { results.push({ name, pass: false, detail: String(error) }); } };
+  const run = (name, callback) => { try { results.push({ ...callback(), name }); } catch (error) { results.push({ name, pass: false, detail: String(error) }); } };
   run('test_entanglement_bell_metrics', () => {
     const bell = bellState('phi+'), product = productState(c(1), c(), c(1), c());
     const created = applyTwoQubitGate(applyTwoQubitGate(productState(c(1), c(), c(1), c()), 'h0'), 'cnot01');

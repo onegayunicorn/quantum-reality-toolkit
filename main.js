@@ -474,6 +474,8 @@ $('runTestsBtn').addEventListener('click', async () => {
     const detail = document.createElement('p'); detail.textContent = result.detail; item.append(heading, detail); wrap.appendChild(item);
   });
   updateTestStat(results);
+  const failedTests = results.filter(item => !item.pass);
+  console.info('[QRT self-test]', { version: '1.3.0', host: location.hostname || 'local', passed: results.length - failedTests.length, failed: failedTests.length, total: results.length, failures: failedTests.map(item => item.name) });
   try {
     await recordExperiment({
       module: 'tests',

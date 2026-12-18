@@ -18,8 +18,8 @@ export function runAdvancedChecks() {
     try {
       const result = callback();
       if (result && typeof result.then === 'function') {
-        results.push(result.catch(error => ({ name, pass: false, detail: String(error) })));
-      } else results.push(result);
+        results.push(result.then(item => ({ ...item, name })).catch(error => ({ name, pass: false, detail: String(error) })));
+      } else results.push({ ...result, name });
     } catch (error) { results.push({ name, pass: false, detail: String(error) }); }
   };
   run('test_tunnelling_flux', () => {
