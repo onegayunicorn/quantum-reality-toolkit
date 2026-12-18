@@ -532,6 +532,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
       <span data-i18n="nav.tests">Tests</span>
     </button>
+    <button class="nav-item tab" data-tab="evidence-ledger" type="button" aria-label="Evidence Ledger" data-i18n-aria-label="nav.evidenceLedger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 3h14v18l-7-4-7 4z"></path><path d="M9 8h6M9 12h6"></path></svg><span data-i18n="nav.evidenceLedger">Evidence Ledger</span></button>
     <a class="nav-item publish-nav" href="publish.html" data-i18n-aria-label="nav.publish" aria-label="Download &amp; publish">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 21h14"></path></svg>
       <span data-i18n="nav.publish">Download &amp; publish</span>
@@ -942,6 +943,11 @@
     <section id="panel-tests" class="panel" aria-labelledby="testsHeading" hidden="">
       <div class="page-head"><div><h2 id="testsHeading" data-i18n="tests.heading">Unit tests — live in your browser</h2><p data-i18n="tests.desc">Run the solver, calibration, noise, complex momentum, and boundary checks against known physics.</p></div></div>
       <div class="card"><button id="runTestsBtn" class="primary compact" type="button" data-i18n="tests.run">Run all tests</button><p id="testsEmpty" class="note">No tests run yet.</p><div id="testResults" class="testResults" aria-live="polite"></div></div>
+    </section>
+
+    <section id="panel-evidence-ledger" class="panel" aria-labelledby="evidenceLedgerHeading" hidden="">
+      <div class="page-head"><div><h2 id="evidenceLedgerHeading" data-i18n="evidenceLedger.heading">Evidence Ledger</h2><p data-i18n="evidenceLedger.desc">One local record format across every lab. Computation, simulation, hypothesis, and evidence remain distinct.</p></div></div>
+      <div class="card"><div class="btnrow"><label for="ledgerFilter" data-i18n="evidenceLedger.filter">Filter records</label><input id="ledgerFilter" type="search" data-i18n-placeholder="evidenceLedger.filterPlaceholder" placeholder="module, equation, status…"><button id="ledgerRefreshBtn" class="secondary small" type="button" data-i18n="evidenceLedger.refresh">Refresh</button><button id="ledgerSeedBtn" class="secondary small" type="button" data-i18n="evidenceLedger.seed">Seed record</button><button id="ledgerDownloadBtn" class="primary small" type="button" data-i18n="evidenceLedger.download">Download JSON</button></div><div id="ledgerTableWrap" class="tableWrap" aria-live="polite"></div></div>
     </section>
   </main>
 

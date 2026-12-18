@@ -24,6 +24,8 @@ import { ANALYTICS_PROJECT_FILES } from './analyticsProject.js';
 import { initOppositeLab } from './oppositeLab.js';
 import { runOppositeChecks } from './oppositeEngine.js';
 import { OPPOSITE_PROJECT_FILES } from './oppositeProject.js';
+import { initEvidenceLedgerLab, recordExperiment } from './evidenceLedgerLab.js';
+import { runChecks as runLedgerChecks } from './evidenceLedger.js';
 
 const $ = id => document.getElementById(id);
 const t = (key, values) => window.miniappI18n?.t(key, values) ?? key;
@@ -135,6 +137,20 @@ async function runSolve() {
     resetTimeLab();
     renderField();
     saveSettings();
+    try {
+      await recordExperiment({
+        module: 'quantum-solver',
+        modelType: 'computation',
+        equation: '-ħ²/2m ψ″ + V(x)ψ = Eψ (finite difference, natural units)',
+        inputs: { potential: type, ...p, grid: Number($('nGrid').value), states: nStates },
+        seed: null,
+        result: { energies: solution.energies.slice(0, 5).map(value => Number(value.toFixed(8))), norm: lastDetails.norm },
+        uncertainty: { note: 'discretisation error shown against analytic cases in the energy table' },
+        status: 'CHECKED'
+      });
+    } catch (error) {
+      console.warn('Solver receipt could not be recorded', error);
+    }
   } catch (error) {
     console.error(error);
     $('energyTableWrap').textContent = t('solver.error');
@@ -443,14 +459,33 @@ $('runTestsBtn').addEventListener('click', async () => {
   results.push(...runEntanglementChecks());
   results.push(...runEvidenceChecks());
   results.push(...runOppositeChecks());
+  results.push(...runLedgerChecks());
   if (window.qrtPublisherChecks) results.push(...await window.qrtPublisherChecks());
   const wrap = $('testResults'); wrap.replaceChildren(); $('testsEmpty').hidden = true;
+  const badge = document.createElement('p');
+  badge.className = 'note';
+  badge.textContent = `${t('app.title')} · v1.3.0 · ${location.origin}`;
+  wrap.appendChild(badge);
   results.forEach(result => {
     const item = document.createElement('div'); item.className = `testItem ${result.pass ? 'pass' : 'fail'}`;
     const heading = document.createElement('strong'); heading.textContent = `${result.pass ? t('tests.pass') : t('tests.fail')}  ${result.name}`;
     const detail = document.createElement('p'); detail.textContent = result.detail; item.append(heading, detail); wrap.appendChild(item);
   });
   updateTestStat(results);
+  try {
+    await recordExperiment({
+      module: 'tests',
+      modelType: 'computation',
+      equation: `browser test suite v1.3.0 (${results.length} checks)`,
+      inputs: { build: location.href, userAgent: navigator.userAgent.slice(0, 160) },
+      seed: 130,
+      result: { passed: results.filter(item => item.pass).length, failed: results.filter(item => !item.pass).length, total: results.length },
+      uncertainty: { note: 'test assertions only; not a physical measurement' },
+      status: results.every(item => item.pass) ? 'CHECKED' : 'REJECTED'
+    });
+  } catch (error) {
+    console.warn('Test receipt could not be recorded', error);
+  }
   } catch (error) {
     console.error(error);
     toast(t('app.error'));
@@ -503,6 +538,7 @@ async function init() {
   initAlchemyLab(() => loadModule('alchemy'), value => saveModule('alchemy', value));
   initEntanglementLab(() => loadModule('entanglement'), value => saveModule('entanglement', value));
   initOppositeLab(() => loadModule('opposite'), value => saveModule('opposite', value));
+  initEvidenceLedgerLab(toast);
   await runSolve();
   renderField();
   saveSettings();

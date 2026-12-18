@@ -19,6 +19,7 @@
     "guide": "Reality Bridge",
     "code": "Python Code",
     "tests": "Tests",
+    "evidenceLedger": "Evidence Ledger",
     "tunnelling": "Tunnelling Explorer",
     "computing": "Quantum Computing",
     "fields": "Vector Field Lab",
@@ -697,5 +698,35 @@
     "publisherZip": "ZIP local and central headers verified; {bytes} bytes",
     "publisherSyncGuard": "Missing GitHub token rejected before any network request",
     "standaloneTranslation": "Standalone catalog interpolation and missing-key fallback verified"
+    ,"ledgerModelTypes": "Four model-type boundaries verified: computation, simulation, hypothesis, evidence",
+    "ledgerStatusPolicy": "Status cannot be promoted by prose; unknown values remain PROPOSED",
+    "ledgerCanonicalHash": "Canonical JSON ordering produces a stable hash input",
+    "ledgerReceiptFields": "Experiment receipt contains module, model, equation, inputs, seed, result, uncertainty, status, and hash",
+    "skeletonAudit": "Skeleton Studio audit checked entry point, modules, ledger fields, receipt button, and v1.3.0 Pages metadata"
+  },
+  "evidenceLedger": {
+    "heading": "Evidence Ledger",
+    "desc": "One local record format across every lab. Computation, simulation, hypothesis, and evidence remain distinct.",
+    "filter": "Filter records",
+    "filterPlaceholder": "module, equation, status…",
+    "refresh": "Refresh",
+    "seed": "Seed record",
+    "download": "Download JSON",
+    "copyReceipt": "Copy receipt",
+    "verifyHash": "Verify hash",
+    "copied": "Experiment receipt copied.",
+    "copyFailed": "Clipboard unavailable; use Download JSON instead.",
+    "hashValid": "Hash valid: the stored record is unchanged.",
+    "hashInvalid": "Hash mismatch: the stored record was edited after creation.",
+    "downloaded": "Evidence ledger downloaded.",
+    "refreshed": "Evidence ledger refreshed.",
+    "seeded": "Sample ledger record added.",
+    "empty": "No ledger records yet. Run a solver or seed a record.",
+    "colRecord": "Record / UTC",
+    "colModule": "Module / equation",
+    "colModel": "Model / seed",
+    "colResult": "Result",
+    "colStatus": "Status",
+    "colActions": "Actions"
   }
 }

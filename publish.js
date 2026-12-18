@@ -76,7 +76,7 @@ async function downloadApp() {
     const files = await prepareFiles((done, total) => updateProgress('downloadProgress', done, total + 2));
     updateProgress('downloadProgress', WORKSPACE_FILES.length + 1, WORKSPACE_FILES.length + 2);
     const blob = createPublishZip(files);
-    downloadBlob(blob, 'quantum-reality-toolkit-onegayunicorn.zip');
+    downloadBlob(blob, 'quantum-reality-toolkit-v1.3.0-onegayunicorn.zip');
     updateProgress('downloadProgress', WORKSPACE_FILES.length + 2, WORKSPACE_FILES.length + 2);
     status('downloadStatus', 'publish.downloaded', 'success', { count: Object.keys(files).length, bytes: blob.size });
   } catch (error) {

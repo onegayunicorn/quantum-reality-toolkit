@@ -54,5 +54,20 @@ export async function runPublisherChecks() {
     const catalog = { app: { title: 'Toolkit {name}' } };
     return { name: 'test_standalone_translation', pass: translate(catalog, 'app.title', { name: 'Ω' }) === 'Toolkit Ω' && translate(catalog, 'missing.key') === 'missing.key', detail: t('tests.standaloneTranslation') };
   });
+  await run('test_skeleton_studio_audit', async () => {
+    const checks = {};
+    for (const path of ['index.html', 'main.js', 'evidenceLedger.js', 'evidenceLedgerLab.js', 'publisher.js']) {
+      const response = await fetch(new URL(`./${path}`, import.meta.url));
+      checks[path] = response.ok ? await response.text() : '';
+    }
+    const entryOk = checks['index.html'].includes('<script type="module" src="bootstrap.js">') && checks['index.html'].includes('panel-evidence-ledger');
+    const wiringOk = checks['main.js'].includes("from './evidenceLedgerLab.js'") && checks['main.js'].includes('initEvidenceLedgerLab(toast)') && checks['main.js'].includes('recordExperiment(');
+    const fields = ['module', 'modelType', 'equation', 'inputs', 'seed', 'result', 'uncertainty', 'status', 'exportHash'];
+    const ledgerOk = fields.every(field => checks['evidenceLedger.js'].includes(field)) && checks['evidenceLedger.js'].includes("STATUSES = Object.freeze(['PROPOSED'");
+    const receiptOk = checks['evidenceLedgerLab.js'].includes('copyReceipt(record)') && checks['index.html'].includes('data-tab="evidence-ledger"');
+    const freezeOk = checks['index.html'].includes('Toolkit v1.3.0') && checks['publisher.js'].includes('v1.3.0') && checks['publisher.js'].includes('MAIN_APP_URL = `${PAGES_URL}index.html`');
+    const pass = entryOk && wiringOk && ledgerOk && receiptOk && freezeOk;
+    return { name: 'test_skeleton_studio_audit', pass, detail: t('tests.skeletonAudit') };
+  });
   return results;
 }
