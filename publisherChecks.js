@@ -1,5 +1,6 @@
-import { WORKSPACE_FILES, OWNER, REPO, PAGES_URL, MAIN_APP_URL, cleanTag, sanitizeEmblem, buildPublishFiles, createPublishZip, syncToGitHub } from './publisher.js';
+import { WORKSPACE_FILES, OWNER, REPO, PAGES_URL, MAIN_APP_URL, cleanTag, sanitizeEmblem, buildPublishFiles, createPublishZip, syncToGitHub, stripPlatformMarkup } from './publisher.js';
 import { translate } from './standaloneI18n.js';
+import { PUBLISH_HOST_ASSETS, publisherAssetsExpected } from './publishAvailability.js';
 
 const t = (key, values) => window.miniappI18n?.t(key, values) ?? key;
 
@@ -16,9 +17,12 @@ export async function runPublisherChecks() {
     return { name: 'test_publisher_manifest', pass, detail: t('tests.publisherManifest', { count: WORKSPACE_FILES.length }) };
   });
   await run('test_publisher_sources_fetch', async () => {
-    const responses = await Promise.all(WORKSPACE_FILES.map(path => fetch(new URL(`./${path}`, import.meta.url))));
-    const missing = responses.map((response, index) => ({ response, path: WORKSPACE_FILES[index] })).filter(item => !item.response.ok).map(item => item.path);
-    return { name: 'test_publisher_sources_fetch', pass: missing.length === 0, detail: t('tests.publisherSourcesFetch', { count: responses.length - missing.length, missing: missing.join(', ') || '—' }) };
+    const expected = await publisherAssetsExpected();
+    const required = expected ? WORKSPACE_FILES : WORKSPACE_FILES.filter(path => !PUBLISH_HOST_ASSETS.includes(path));
+    const responses = await Promise.all(required.map(path => fetch(new URL(`./${path}`, import.meta.url))));
+    const missing = responses.map((response, index) => ({ response, path: required[index] })).filter(item => !item.response.ok).map(item => item.path);
+    const scope = expected ? '' : ` ${t('tests.publishHostScope')}`;
+    return { name: 'test_publisher_sources_fetch', pass: missing.length === 0, detail: t('tests.publisherSourcesFetch', { count: responses.length - missing.length, missing: missing.join(', ') || '—' }) + scope };
   });
   await run('test_publisher_brand', () => {
     const emblem = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>alert(1)</script><circle onclick="alert(1)" cx="5" cy="5" r="4"/></svg>';
@@ -53,6 +57,32 @@ export async function runPublisherChecks() {
   await run('test_standalone_translation', () => {
     const catalog = { app: { title: 'Toolkit {name}' } };
     return { name: 'test_standalone_translation', pass: translate(catalog, 'app.title', { name: 'Ω' }) === 'Toolkit Ω' && translate(catalog, 'missing.key') === 'missing.key', detail: t('tests.standaloneTranslation') };
+  });
+  await run('test_publisher_strips_platform_markup', () => {
+    const served = '<!DOCTYPE html><html lang="en"><head><link rel="preload" href="_miniapp/i18n/manifest.json" as="fetch" type="application/json" crossorigin="anonymous">\n<script>\n(function() {\n  if (window.__miniappPreviewInstrumented) return;\n  window.__miniappPreviewInstrumented = true;\n})();\n</script><script src="https://miniapps.ai/sdk/miniapps-ai-v1.js"></script><script src="https://miniapps.ai/sdk/miniapp-i18n-v1.js"></script><script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script></head><body><main>App</main><script type="module" src="bootstrap.js"></script></body></html>';
+    const clean = stripPlatformMarkup(served);
+    const pass = !/_miniapp|__miniappPreviewInstrumented|miniapps\.ai\/sdk/.test(clean) && clean.includes('chart.umd.min.js') && clean.includes('<main>App</main>') && clean.includes('<script type="module" src="bootstrap.js"></script>');
+    return { name: 'test_publisher_strips_platform_markup', pass, detail: t('tests.platformMarkup') };
+  });
+  await run('test_standalone_catalog_served', async () => {
+    const activeText = window.miniappI18n?.t?.('app.title');
+    const activeOk = typeof activeText === 'string' && activeText !== 'app.title';
+    const catalogResponse = await fetch(new URL('./locales/en.json', import.meta.url));
+    if (!catalogResponse.ok) {
+      return { name: 'test_standalone_catalog_served', pass: activeOk, detail: activeOk ? t('tests.catalogNotServed') : t('tests.catalogActiveFailed') };
+    }
+    const catalog = await catalogResponse.json();
+    const paths = ['index.html', ...((await publisherAssetsExpected()) ? ['publish.html'] : [])];
+    const markup = await Promise.all(paths.map(async path => {
+      const response = await fetch(new URL(`./${path}`, import.meta.url));
+      if (!response.ok) throw new Error(`${path} returned ${response.status}`);
+      return response.text();
+    }));
+    const keys = [...new Set(markup.flatMap(html => [...html.matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)].map(match => match[1])))];
+    const missing = keys.filter(key => translate(catalog, key) === key);
+    const catalogOk = translate(catalog, 'app.title') !== 'app.title' && missing.length === 0;
+    const detail = !activeOk ? t('tests.catalogActiveFailed') : missing.length ? t('tests.catalogMissing', { missing: missing.join(', ') }) : t('tests.catalogResolved', { count: keys.length });
+    return { name: 'test_standalone_catalog_served', pass: activeOk && catalogOk, detail };
   });
   await run('test_skeleton_studio_audit', async () => {
     const checks = {};

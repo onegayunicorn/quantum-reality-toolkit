@@ -18,7 +18,7 @@ export const WORKSPACE_FILES = [
   'evidenceGate.js', 'oppositeConstants.js', 'oppositeEngine.js', 'oppositeLab.js',
   'evidenceLedger.js', 'evidenceLedgerLab.js',
   'oppositeProject.js', 'locales/en.json', 'standaloneI18n.js', 'emblem.svg',
-  'publish.html', 'publish.css', 'publish.js', 'publisher.js', 'publisherChecks.js',
+  'publish.html', 'publish.css', 'publish.js', 'publisher.js', 'publisherChecks.js', 'publishAvailability.js',
   'bootstrap.js'
 ];
 
@@ -68,9 +68,23 @@ export function sanitizeEmblem(source) {
   return new XMLSerializer().serializeToString(documentNode.documentElement);
 }
 
+// Platform preview serves index.html and publish.html with runtime-only markup:
+// console capture, an i18n preload, and miniapps.ai SDK tags. Exporting that
+// markup makes GitHub Pages load a translator with no catalog behind it, so
+// the export removes it and keeps the app's own source.
+export function stripPlatformMarkup(html) {
+  return String(html)
+    .replace(/<link\b[^>]*\bhref="_miniapp\/[^"]*"[^>]*>\s*/gi, '')
+    .replace(/<script>(?:(?!<\/script>)[\s\S])*?__miniappPreviewInstrumented[\s\S]*?<\/script>\s*/g, '')
+    .replace(/<script\s+src="https:\/\/(?:[a-z0-9-]+\.)*miniapps\.ai\/[^"]*"[^>]*><\/script>\s*/gi, '');
+}
+
 export function buildPublishFiles(workspace, emblemSvg, tagValue) {
   const tag = cleanTag(tagValue);
   const files = { ...workspace, 'emblem.svg': emblemSvg };
+  for (const path of Object.keys(files)) {
+    if (path.endsWith('.html')) files[path] = stripPlatformMarkup(files[path]);
+  }
   files['.nojekyll'] = '';
   files['brand.json'] = JSON.stringify({ tag, emblem: 'emblem.svg', owner: OWNER, repository: REPO, pages: PAGES_URL, mainApp: MAIN_APP_URL, entry: 'index.html' }, null, 2) + '\n';
   files['README.md'] = `# Quantum Reality Toolkit\n\nPublished by **${tag}**.\n\nA local-first reality-model workbench that separates computation, simulation, hypothesis, and evidence.\n\n## What this is\n\nThe toolkit provides quantum solvers, calibration, control labs, entanglement checks, counterfactual validation, a shared evidence ledger, tests, and reproducible exports. The Alchemy panel also maps all 118 chemical elements to orbital-specific Slater screening estimates and hydrogenic transition calculations in JavaScript. These are educational approximations for multi-electron atoms, not measured spectra or a quantum-chemistry/DFT engine. Classical-element and Tria Prima mappings are separate user-selected hypotheses, never physical conclusions derived from quantum outputs. A recorded result is explicitly typed: computation, simulation, hypothesis, or evidence. Hashes prove record integrity, not physical truth.\n\n## Run locally\n\nServe this folder over HTTP (ES modules do not run reliably from file://):\n\n\`\`\`sh\npython3 -m http.server 8000\n\`\`\`\n\nOpen http://localhost:8000/index.html . Chart.js loads from jsDelivr; the toolkit provides a fallback when charts are unavailable.\n\n## GitHub Pages\n\nPublish the repository root from the \`main\` branch, or use the publishing page in the app. The main application entry point is \`index.html\`; launch it at ${MAIN_APP_URL}\n\nNo access token is included in this download. GitHub sync requires a user-supplied fine-grained token with Contents read/write permission.\n\n## Version\n\nFrozen release: \`v1.3.0\`.\n`;
